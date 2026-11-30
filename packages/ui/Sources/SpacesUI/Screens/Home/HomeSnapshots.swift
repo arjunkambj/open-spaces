@@ -204,7 +204,7 @@ enum ScreenSamples {
         target: FakeTextTarget(),
         permissions: FakePermissions(),
         checkAPIKey: { _ in },
-        checkClaudeKey: { _ in }
+        checkProviderKey: { _, _ in }
       )
     )
   }

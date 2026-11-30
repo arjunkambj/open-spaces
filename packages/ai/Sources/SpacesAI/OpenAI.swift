@@ -55,8 +55,9 @@ public struct OpenAI: Sendable {
   /// API, `open` throws and the recorded file is transcribed with `transcriber`.
   public var liveTranscriber: any LiveTranscriber { OpenAILiveTranscriber(client: client) }
 
-  /// Answers prompts with the model named in each request.
-  public var languageModel: any LanguageModel { OpenAILanguageModel(client: client) }
+  /// Answers prompts with the model named in each request, on OpenAI's priority tier (faster,
+  /// and dearer) when the server is OpenAI itself.
+  public var languageModel: any LanguageModel { OpenAILanguageModel(client: client, priority: true) }
 
   /// Asks the server whether `key` works, without storing it.
   ///

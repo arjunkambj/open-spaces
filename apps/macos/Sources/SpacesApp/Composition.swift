@@ -31,6 +31,8 @@ enum Composition {
       address: { try await library.settings().apiBaseURL }
     )
     let anthropic = Anthropic(secrets: secrets)
+    let xAI = XAI(secrets: secrets)
+    let gemini = Gemini(secrets: secrets)
     let monitor = ShortcutMonitor()
     let tool = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/spaces").path
     let target = MacTextTarget()
@@ -44,11 +46,26 @@ enum Composition {
         library: library,
         secrets: secrets,
         capture: SystemAudioCapture(),
-        transcriber: openAI.transcriber,
-        // Used only when the transcription model in Settings is a live one; otherwise the file is uploaded.
-        liveTranscriber: openAI.liveTranscriber,
-        // Claude models go to Anthropic, the rest to the OpenAI server.
-        languageModel: ModelRouter(openAI: openAI.languageModel, anthropic: anthropic.languageModel),
+        // Grok models go to xAI, Gemini models to Google, the rest to the OpenAI server.
+        transcriber: TranscriberRouter(
+          openAI: openAI.transcriber,
+          xAI: xAI.transcriber,
+          gemini: gemini.transcriber,
+          model: { try? await library.settings().transcriptionModel }
+        ),
+        // Used when the transcription model in Settings can listen live; otherwise the file is uploaded.
+        liveTranscriber: LiveTranscriberRouter(
+          openAI: openAI.liveTranscriber,
+          xAI: xAI.liveTranscriber,
+          gemini: gemini.liveTranscriber
+        ),
+        // Claude models go to Anthropic, Grok to xAI, Gemini to Google, the rest to the OpenAI server.
+        languageModel: ModelRouter(
+          openAI: openAI.languageModel,
+          anthropic: anthropic.languageModel,
+          xAI: xAI.languageModel,
+          gemini: gemini.languageModel
+        ),
         target: target,
         permissions: MacPermissions(),
         // Read only while "Offer to record calendar calls" is on and access is allowed.
@@ -67,7 +84,14 @@ enum Composition {
           checkForUpdates: checkForUpdates
         ),
         checkAPIKey: { try await openAI.check(key: $0) },
-        checkClaudeKey: { try await anthropic.check(key: $0) }
+        checkProviderKey: { provider, key in
+          switch provider {
+          case .openAI: try await openAI.check(key: key)
+          case .anthropic: try await anthropic.check(key: key)
+          case .xAI: try await xAI.check(key: key)
+          case .gemini: try await gemini.check(key: key)
+          }
+        }
       )
     )
     let controls = MacControls(

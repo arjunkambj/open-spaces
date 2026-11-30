@@ -443,9 +443,9 @@ public final class MacControls {
     case .recording, .processing: return false
     case .idle, .failed: break
     }
-    guard !needsKey else {
+    if let provider = model.missingSpeechKey {
       showsRecording = false
-      show(Notice(message: "Add your OpenAI key", fix: .settings))
+      show(Notice(message: "Add your \(provider.company) key", fix: .settings))
       play(.error)
       return false
     }
@@ -472,12 +472,6 @@ public final class MacControls {
     guard model.dictation.isRecording, !showsRecording else { return }
     showsRecording = true
     play(.start)
-  }
-
-  /// OpenAI itself needs a key. A server of the user's own may not.
-  private var needsKey: Bool {
-    let server = (model.settings.apiBaseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    return !model.hasAPIKey && server.isEmpty
   }
 
   private func phaseChanged(to phase: DictationEngine.Phase) {

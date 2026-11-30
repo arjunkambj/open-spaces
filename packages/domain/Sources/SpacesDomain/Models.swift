@@ -11,10 +11,12 @@ public struct Settings: Codable, Sendable, Equatable {
   /// Set once the onboarding flow has been completed.
   public var onboardedAt: Date?
 
-  /// OpenAI transcription model, e.g. `gpt-live-transcribe`.
+  /// Transcription model, e.g. `gpt-live-transcribe`. A Grok model (`grok-…`) is asked at xAI and a
+  /// Gemini model (`gemini-…`) at Google, each with its own key; any other at the OpenAI server.
   public var transcriptionModel: String
-  /// Model used for clean-up, command mode and meeting notes. A Claude model (its name starts
-  /// with `claude-`) is asked at Anthropic with the Anthropic key; any other at the OpenAI server.
+  /// Model used for clean-up, command mode and meeting notes. A Claude, Grok or Gemini model is
+  /// asked at Anthropic, xAI or Google with that company's key; any other at the OpenAI server.
+  /// See `AIProvider`.
   public var textModel: String
   /// ISO 639-1 code of the spoken language, or `nil` to auto-detect.
   public var language: String?
@@ -88,19 +90,30 @@ public struct Settings: Codable, Sendable, Equatable {
   public static let defaultTranscriptionModel = "gpt-live-transcribe"
   public static let defaultTextModel = "gpt-6-luna"
   /// Models offered in pickers. The fields stay free-text so any model works.
-  public static let suggestedTranscriptionModels = ["gpt-live-transcribe", "gpt-transcribe", "whisper-1"]
+  public static let suggestedTranscriptionModels = [
+    "gpt-live-transcribe", "gpt-transcribe", "whisper-1",
+    "grok-voice-transcribe-2.0",
+    "gemini-3.5-transcribe",
+  ]
   public static let suggestedTextModels = [
     "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra",
     "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+    "grok-4.3", "grok-4.20-0309-non-reasoning", "grok-4.7",
+    "gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-carbon",
   ]
 
-  /// Whether `model` is one of Anthropic's Claude models, which are asked at Anthropic.
-  public static func isClaude(_ model: String) -> Bool {
-    model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("claude-")
+  /// The company the transcription model belongs to. Anthropic turns no speech into text, so a
+  /// Claude name here goes to the OpenAI server like any other name it does not know.
+  public var transcriptionProvider: AIProvider {
+    let provider = AIProvider(model: transcriptionModel)
+    return provider.transcribes ? provider : .openAI
   }
 
-  /// Whether the text model is a Claude model, so text work needs the Anthropic key.
-  public var usesClaude: Bool { Settings.isClaude(textModel) }
+  /// The company the text model belongs to.
+  public var textProvider: AIProvider { AIProvider(model: textModel) }
+
+  /// The companies whose keys the chosen models need.
+  public var providersInUse: Set<AIProvider> { [transcriptionProvider, textProvider] }
 
   public static let defaultStyles: [AppCategory: WritingStyle] = [
     .personalMessages: .casual,

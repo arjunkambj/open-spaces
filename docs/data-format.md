@@ -4,8 +4,8 @@ Spaces keeps everything on your device, in one folder of plain files. There is n
 database and no server. You can open the files, back them up, or change them with your own
 tools.
 
-Your API keys (OpenAI, and Anthropic if you use Claude) are kept apart from everything else, in
-one file, `api-key.json`.
+Your API keys (OpenAI, and xAI, Google or Anthropic if you use their models) are kept apart
+from everything else, in one file, `api-key.json`.
 Only your user account can open it, and the key is never written to any other file. That
 file is in this folder.
 
@@ -137,6 +137,10 @@ The examples below were written by the app itself, from made-up data.
   your calendar starts, the app offers to record it, and a meeting recorded during a call
   takes the event's title and the names of the people invited. The calendar is read on the
   Mac itself; nothing from it is sent anywhere.
+- `transcriptionModel` and `textModel` name the models. The name says which company is asked:
+  `grok-…` goes to xAI (`api.x.ai`), `gemini-…` to Google (`generativelanguage.googleapis.com`)
+  and `claude-…` to Anthropic (text only), each with that company's own key. Any other name
+  goes to OpenAI, or to the server in `apiBaseURL`.
 - `agentTasksNeedOK` (off unless you turn it on, in Settings > Agents): every daily task an AI
   tool adds waits for your OK, even when the tool asks to put it straight on your list.
 - `language` is a two-letter code such as `en`. It is left out when the language is to be
@@ -153,13 +157,15 @@ The examples below were written by the app itself, from made-up data.
 ### api-key.json
 
 ```json
-{"keys": {"api.openai.com": "sk-...", "api.anthropic.com": "sk-ant-..."}}
+{"keys": {"api.openai.com": "sk-...", "api.x.ai": "xai-...", "generativelanguage.googleapis.com": "AIza..."}}
 ```
 
 - `keys` holds one key per server, under the host it was saved for. Each key is sent to its
   own server only. If the server address in `settings.json` names another host, no key is
   sent there until you save one for it.
-- `api.anthropic.com` is the Anthropic key, used only when `textModel` is a Claude model.
+- `api.x.ai` is the xAI key, used only for Grok models. `generativelanguage.googleapis.com` is
+  the Google key, used only for Gemini models. `api.anthropic.com` is the Anthropic key, used
+  only when `textModel` is a Claude model.
 - The file is readable by your user account only (mode 0600) and is left out of backups.
   Removing the last key in Settings deletes the file.
 - If you copy, zip or share the data folder, leave this file out.

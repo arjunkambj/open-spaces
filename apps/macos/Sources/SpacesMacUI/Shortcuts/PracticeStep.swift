@@ -167,8 +167,7 @@ public struct PracticeStep: View {
   /// Checking never shows a system prompt, so it is safe to do once a second.
   private func stillMissing() -> [Missing] {
     var items: [Missing] = []
-    let server = (model.settings.apiBaseURL ?? "").trimmingCharacters(in: .whitespaces)
-    if !model.hasAPIKey, server.isEmpty { items.append(.key) }
+    if model.missingSpeechKey != nil { items.append(.key) }
     if controls.monitor == nil { items.append(.shortcuts) }
     for permission in [Permission.microphone, .accessibility]
     where model.permissions.needed.contains(permission) && model.permissions.status(permission) != .granted {

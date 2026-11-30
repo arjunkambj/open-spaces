@@ -41,6 +41,22 @@ public struct APIServer: Sendable, Hashable {
     host: anthropicHost
   )
 
+  /// The host of xAI's API, where requests for Grok models go.
+  public static let xAIHost = "api.x.ai"
+
+  /// xAI's API, `https://api.x.ai/v1`. Grok models are always asked here.
+  public static let xAI = APIServer(root: URL(string: "https://api.x.ai/v1")!, host: xAIHost)
+
+  /// The host of Google's Gemini API, where requests for Gemini models go.
+  public static let geminiHost = "generativelanguage.googleapis.com"
+
+  /// Google's Gemini API, `https://generativelanguage.googleapis.com/v1beta`. Gemini models are
+  /// always asked here. Its OpenAI-style endpoints sit under `openai/`.
+  public static let gemini = APIServer(
+    root: URL(string: "https://generativelanguage.googleapis.com/v1beta")!,
+    host: geminiHost
+  )
+
   /// Whether this is OpenAI itself rather than a server the person set.
   public var isOpenAI: Bool { host == APIServer.openAIHost }
 
@@ -80,6 +96,67 @@ public struct APIServer: Sendable, Hashable {
   }
 }
 
+/// The company a model belongs to, told from its name. It decides where a request for that
+/// model goes and which saved key it carries.
+///
+/// `claude-…` is Anthropic, `grok-…` is xAI and `gemini-…` is Google. Each of those is always
+/// asked at the company's own API (`server`) with the key saved for it: the custom server
+/// address never applies to them. Every other name is `.openAI`: the server the settings name,
+/// which is OpenAI itself unless the person set another.
+public enum AIProvider: String, Sendable, CaseIterable, Identifiable {
+  case openAI, anthropic, xAI, gemini
+
+  public var id: String { rawValue }
+
+  /// The company a model with this name belongs to.
+  public init(model: String) {
+    let name = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if name.hasPrefix("claude-") {
+      self = .anthropic
+    } else if name.hasPrefix("grok-") {
+      self = .xAI
+    } else if name.hasPrefix("gemini-") {
+      self = .gemini
+    } else {
+      self = .openAI
+    }
+  }
+
+  /// The fixed server for this company's models. `nil` for `.openAI`, whose server is the one
+  /// the settings name (`Settings.apiServer()`).
+  public var server: APIServer? {
+    switch self {
+    case .openAI: nil
+    case .anthropic: .anthropic
+    case .xAI: .xAI
+    case .gemini: .gemini
+    }
+  }
+
+  /// The company, as people know it: "OpenAI", "Anthropic", "xAI", "Google".
+  public var company: String {
+    switch self {
+    case .openAI: "OpenAI"
+    case .anthropic: "Anthropic"
+    case .xAI: "xAI"
+    case .gemini: "Google"
+    }
+  }
+
+  /// The name of the company's models: "GPT", "Claude", "Grok", "Gemini".
+  public var family: String {
+    switch self {
+    case .openAI: "GPT"
+    case .anthropic: "Claude"
+    case .xAI: "Grok"
+    case .gemini: "Gemini"
+    }
+  }
+
+  /// Whether this company turns speech into text. Anthropic does not.
+  public var transcribes: Bool { self != .anthropic }
+}
+
 extension Settings {
   /// The server these settings name. See `APIServer` for the rule.
   ///
@@ -117,7 +194,7 @@ extension SpacesError {
     case .invalidResponse(let detail):
       return "\(host) sent a reply that could not be read: \(detail)"
     case .invalidServerAddress, .replyTooLong, .noSpeech, .permissionDenied, .captureFailed,
-      .notFound, .storage, .invalidInput, .anthropic:
+      .notFound, .storage, .invalidInput, .provider:
       return errorDescription ?? "Something went wrong."
     }
   }

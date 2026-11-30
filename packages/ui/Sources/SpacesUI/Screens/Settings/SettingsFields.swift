@@ -136,8 +136,10 @@ struct APIKeyDialog: View {
   }
 }
 
-/// The dialog an Anthropic key is pasted into. The key is checked with Anthropic before it is stored.
-struct ClaudeKeyDialog: View {
+/// The dialog the key of another company (Anthropic, xAI, Google) is pasted into. The key is
+/// checked with that company before it is stored.
+struct ProviderKeyDialog: View {
+  let provider: AIProvider
   let onClose: () -> Void
 
   @Environment(AppModel.self) private var model
@@ -146,15 +148,16 @@ struct ClaudeKeyDialog: View {
   @State private var isChecking = false
 
   var body: some View {
+    let company = provider.company
     DialogCard(
-      title: model.hasClaudeKey ? "Change your Anthropic key" : "Add your Anthropic key",
-      subtitle: "The key is checked with Anthropic first, then saved on this device only.",
+      title: model.hasKey(for: provider) ? "Change your \(company) key" : "Add your \(company) key",
+      subtitle: "The key is checked with \(company) first, then saved on this device only.",
       onClose: onClose
     ) {
-      APIKeyField(ClaudeKeyField.label, text: $key, error: error, focusOnAppear: true)
+      APIKeyField(ProviderCopy.keyLabel(provider), text: $key, error: error, focusOnAppear: true)
         .onSubmit(save)
         .disabled(isChecking)
-      SetupLink("Get a key from Anthropic", url: SetupLinks.anthropicKeys)
+      if let url = SetupLinks.keys(for: provider) { SetupLink("Get a key from \(company)", url: url) }
     } footer: {
       Button("Cancel", action: onClose).buttonStyle(.spaces())
       Button(isChecking ? "Checking…" : "Save key", action: save)
@@ -170,7 +173,7 @@ struct ClaudeKeyDialog: View {
     isChecking = true
     Task {
       do {
-        try await model.saveClaudeKey(key)
+        try await model.saveKey(key, for: provider)
         onClose()
       } catch {
         self.error = APIKeyEntry.message(for: error)
@@ -178,10 +181,6 @@ struct ClaudeKeyDialog: View {
       isChecking = false
     }
   }
-}
-
-enum ClaudeKeyField {
-  static let label = "Anthropic API key"
 }
 
 /// Small rules shared by every place a key is typed.
@@ -193,8 +192,9 @@ enum APIKeyEntry {
   /// What to show under the field when a key could not be saved.
   static func message(for error: any Error) -> String {
     switch error {
-    case SpacesError.missingAPIKey, SpacesError.anthropic(.missingAPIKey): "Paste your key first."
-    case SpacesError.anthropic(.invalidAPIKey): "This key was not accepted. Check that you copied all of it."
+    case SpacesError.missingAPIKey, SpacesError.provider(_, .missingAPIKey): "Paste your key first."
+    case SpacesError.provider(_, .invalidAPIKey):
+      "This key was not accepted. Check that you copied all of it."
     // The standard message points to Settings, which is where the person already is.
     case SpacesError.invalidAPIKey: "This key was not accepted. Check that you copied all of it."
     default: error.localizedDescription

@@ -173,7 +173,7 @@ struct MeetingsList: View {
   }
 
   private var needsKey: Bool {
-    model.isLoaded && KeyNeed.isMissing(hasKey: model.hasAPIKey, settings: model.settings)
+    model.isLoaded && model.missingSpeechKey != nil
   }
 
   @ViewBuilder
@@ -181,7 +181,7 @@ struct MeetingsList: View {
     if needsKey {
       Banner(
         .warning,
-        title: "Add your OpenAI key first",
+        title: "Add your \(model.missingSpeechKey?.company ?? "OpenAI") key first",
         message: "Without a key in Settings, a recording cannot be turned into a transcript or notes."
       )
     }

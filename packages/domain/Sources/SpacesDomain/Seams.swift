@@ -6,8 +6,11 @@ import Foundation
 //   Library        -> SpacesStore.FileLibrary          (files on disk)
 //   SecretStore    -> SpacesStore.FileSecretStore      (a private file)
 //   Transcriber    -> SpacesAI.OpenAITranscriber       (OpenAI audio API)
+//                  -> SpacesAI.XAITranscriber          (xAI speech-to-text API, Grok models)
+//                  -> SpacesAI.GeminiTranscriber       (Gemini generateContent, Gemini models)
 //   LiveTranscriber -> SpacesAI.OpenAILiveTranscriber  (OpenAI realtime API)
-//   LanguageModel  -> SpacesAI.OpenAILanguageModel     (OpenAI chat API)
+//                  -> SpacesAI.StreamingTranscriber    (xAI and Gemini streaming APIs)
+//   LanguageModel  -> SpacesAI.OpenAILanguageModel     (OpenAI chat API; also xAI and Gemini)
 //                  -> SpacesAI.AnthropicLanguageModel  (Anthropic messages API, Claude models)
 //   AudioCapture   -> SpacesAudio.SystemAudioCapture   (AVFoundation / Core Audio)
 //   TextTarget     -> SpacesMac.MacTextTarget          (the app you are typing in)
@@ -314,6 +317,14 @@ public struct CompletionRequest: Sendable {
 public protocol LanguageModel: Sendable {
   /// Throws `SpacesError`.
   func complete(_ request: CompletionRequest) async throws -> String
+  /// Gets ready for a `complete` with `model` that will follow soon, so it starts without
+  /// delay: an adapter that talks to a server opens (or checks) its connection. It sends no
+  /// prompt and no key, never throws, and may be called at any time. Does nothing by default.
+  func prepare(for model: String) async
+}
+
+extension LanguageModel {
+  public func prepare(for model: String) async {}
 }
 
 // MARK: - Audio capture
@@ -448,8 +459,8 @@ public enum Permission: String, Sendable, CaseIterable, Hashable {
 
 /// The errors Spaces shows to people. Every seam throws these.
 ///
-/// `errorDescription` words them for OpenAI (or for Anthropic, inside `.anthropic`). When the person uses a server
-/// of their own, show `message(server:)` instead, which names that server.
+/// `errorDescription` words them for OpenAI (or for another company, inside `.provider`). When the person uses a
+/// server of their own, show `message(server:)` instead, which names that server.
 public enum SpacesError: Error, Sendable, Equatable, LocalizedError {
   case missingAPIKey
   case invalidAPIKey
@@ -470,8 +481,9 @@ public enum SpacesError: Error, Sendable, Equatable, LocalizedError {
   case replyTooLong
   /// What was asked breaks a rule of the library, such as an empty task. The text says which.
   case invalidInput(String)
-  /// A request to Anthropic, for a Claude model, failed with this error. Worded for Anthropic.
-  indirect case anthropic(SpacesError)
+  /// A request to another company's own API (Anthropic, xAI, Google), for one of its models,
+  /// failed with this error. Worded for that company.
+  indirect case provider(AIProvider, SpacesError)
 
   public var errorDescription: String? {
     switch self {
@@ -492,21 +504,23 @@ public enum SpacesError: Error, Sendable, Equatable, LocalizedError {
     case .invalidServerAddress: "The custom server address in Settings is not a valid web address."
     case .replyTooLong: "The reply was far longer than expected, so it was not typed. Try the command again."
     case .invalidInput(let detail): detail
-    case .anthropic(let error): SpacesError.anthropicMessage(error)
+    case .provider(let provider, let error): SpacesError.message(error, from: provider)
     }
   }
 
-  private static func anthropicMessage(_ error: SpacesError) -> String? {
+  private static func message(_ error: SpacesError, from provider: AIProvider) -> String? {
+    let company = provider.company
     switch error {
-    case .missingAPIKey: "Add your Anthropic API key in Settings to use a Claude model."
-    case .invalidAPIKey: "Anthropic did not accept your API key. Check it in Settings."
-    case .rateLimited: "Anthropic is limiting requests for your key right now. Try again in a moment."
+    case .missingAPIKey: return "Add your \(company) API key in Settings to use a \(provider.family) model."
+    case .invalidAPIKey: return "\(company) did not accept your API key. Check it in Settings."
+    case .rateLimited: return "\(company) is limiting requests for your key right now. Try again in a moment."
     case .network(SpacesError.noAnswerDetail):
-      "Anthropic did not answer in time, even on a second try. Try again in a moment."
-    case .network(let detail): "Could not reach Anthropic. Check your internet connection. (\(detail))"
-    case .server(let status, let message): "Anthropic returned an error (\(status)): \(message)"
-    case .invalidResponse(let detail): "Anthropic sent a reply that could not be read: \(detail)"
-    default: error.errorDescription
+      return "\(company) did not answer in time, even on a second try. Try again in a moment."
+    case .network(let detail):
+      return "Could not reach \(company). Check your internet connection. (\(detail))"
+    case .server(let status, let message): return "\(company) returned an error (\(status)): \(message)"
+    case .invalidResponse(let detail): return "\(company) sent a reply that could not be read: \(detail)"
+    default: return error.errorDescription
     }
   }
 }

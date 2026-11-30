@@ -411,7 +411,8 @@ public final class MeetingEngine {
       language: settings.language,
       vocabulary: vocabulary,
       // The model that tells voices apart is OpenAI's own: another server may not have it.
-      separatesVoices: (try? settings.apiServer())?.isOpenAI == true
+      separatesVoices: settings.transcriptionProvider == .openAI
+        && (try? settings.apiServer())?.isOpenAI == true
     )
   }
 
