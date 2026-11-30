@@ -123,6 +123,12 @@ public final class MacControls {
   @ObservationIgnored private let model: AppModel
   /// Plays the start, stop and error sounds. `nil` in the demo, which is silent.
   @ObservationIgnored private let sounds: SoundPlayer?
+  /// Mutes other sound while a dictation is recorded. `nil` in the demo, which changes nothing.
+  @ObservationIgnored private let outputMute: OutputMute?
+  /// Mutes the sound once the start sound has played.
+  @ObservationIgnored private var muting: Task<Void, Never>?
+  /// How long the start sound lasts: muting waits for it, so it is heard.
+  private static let startSoundLength: Duration = .milliseconds(300)
   /// How long push to talk waits before it looks and sounds like a recording.
   private static let revealDelay: Duration = .milliseconds(150)
   /// How long a notice stays up.
@@ -164,18 +170,21 @@ public final class MacControls {
   /// app's own windows is heard, read or changed.
   /// - monitor: the global shortcuts, or `nil` to run without them.
   /// - sounds: plays the start, stop and error sounds, or `nil` for silence.
+  /// - outputMute: mutes other sound while dictating, or `nil` to leave it alone.
   /// - globeKey: the Mac's fn-key setting. The default reads nothing and changes nothing.
   /// - pillSpots: where the pill was dragged to. The default remembers nothing.
   public init(
     model: AppModel,
     monitor: ShortcutMonitor? = nil,
     sounds: SoundPlayer? = nil,
+    outputMute: OutputMute? = nil,
     globeKey: GlobeKeySetting = GlobeKeySetting(system: .inert, memory: nil),
     pillSpots: PillSpots = PillSpots(defaults: nil)
   ) {
     self.model = model
     self.monitor = monitor
     self.sounds = sounds
+    self.outputMute = outputMute
     self.globeKey = globeKey
     self.pillSpots = pillSpots
     watches.append(
@@ -407,6 +416,7 @@ public final class MacControls {
   public func finish() {
     guard model.dictation.isRecording, !isWrappingUp else { return }
     reveal?.cancel()
+    restoreSound()
     if showsRecording { play(.stop) }
     isWrappingUp = true
     // From here on text is being written: Escape belongs to the app in front again.
@@ -426,6 +436,7 @@ public final class MacControls {
   /// Throws the recording away, or stops the text being made.
   public func cancel() {
     reveal?.cancel()
+    restoreSound()
     showsRecording = false
     isWrappingUp = false
     run += 1
@@ -472,10 +483,35 @@ public final class MacControls {
     guard model.dictation.isRecording, !showsRecording else { return }
     showsRecording = true
     play(.start)
+    muteSound()
+  }
+
+  /// Mutes other sound for the recording, when the settings ask for it, once the start sound
+  /// has been heard.
+  private func muteSound() {
+    guard let outputMute, model.settings.muteWhileDictating else { return }
+    muting?.cancel()
+    let run = run
+    let wait = model.settings.playSounds ? Self.startSoundLength : .zero
+    muting = Task { [weak self] in
+      try? await Task.sleep(for: wait)
+      guard !Task.isCancelled, let self, self.run == run, self.model.dictation.isRecording, !self.isWrappingUp
+      else { return }
+      outputMute.mute()
+    }
+  }
+
+  /// Turns other sound back on, if it was muted for a recording. Safe to call at any time.
+  public func restoreSound() {
+    muting?.cancel()
+    muting = nil
+    outputMute?.restore()
   }
 
   private func phaseChanged(to phase: DictationEngine.Phase) {
     defer { lastPhase = phase }
+    // However the recording ended (by itself, or by failing), the sound comes back.
+    if case .recording = phase {} else { restoreSound() }
     switch phase {
     case .recording:
       // Escape throws a recording away, also when no key is held (hands-free).

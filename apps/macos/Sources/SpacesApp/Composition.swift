@@ -98,6 +98,7 @@ enum Composition {
       model: model,
       monitor: monitor,
       sounds: SoundPlayer(),
+      outputMute: OutputMute(),
       // The Mac's own fn-key setting, which the app may change when the person asks it to.
       globeKey: GlobeKeySetting(system: .live, memory: .standard),
       pillSpots: PillSpots(defaults: .standard)

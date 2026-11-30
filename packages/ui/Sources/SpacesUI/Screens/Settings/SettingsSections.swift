@@ -67,6 +67,12 @@ struct GeneralSettings: View {
         )
         SettingsDivider()
         ToggleRow(
+          "Mute other sound while dictating",
+          description: "Music and videos go quiet while you speak, and come back when you stop.",
+          isOn: model.settingBinding(\.muteWhileDictating)
+        )
+        SettingsDivider()
+        ToggleRow(
           "Show the floating pill",
           description: "A small bar at the edge of the screen. It shows when Spaces is listening.",
           isOn: model.settingBinding(\.showPill)

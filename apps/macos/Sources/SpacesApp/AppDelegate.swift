@@ -106,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     let model = parts.model
+    // Quitting mid-dictation must not leave the Mac's sound muted.
+    parts.controls.restoreSound()
     guard model.meetings.isRecording else { return .terminateNow }
     // Close the recording properly, so its last minutes are not left for the next launch to rescue.
     Task {

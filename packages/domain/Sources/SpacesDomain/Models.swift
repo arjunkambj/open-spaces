@@ -35,6 +35,8 @@ public struct Settings: Codable, Sendable, Equatable {
   /// Unique ID of the chosen input device, or `nil` for the system default.
   public var microphoneID: String?
   public var playSounds: Bool
+  /// Mute the Mac's sound output (music, videos) while a dictation is being recorded.
+  public var muteWhileDictating: Bool
   public var showPill: Bool
   public var launchAtLogin: Bool
   /// Keep audio of dictations so a failed one can be retried.
@@ -59,6 +61,7 @@ public struct Settings: Codable, Sendable, Equatable {
     shortcuts: [ShortcutAction: KeyCombo] = Settings.defaultShortcuts,
     microphoneID: String? = nil,
     playSounds: Bool = true,
+    muteWhileDictating: Bool = true,
     showPill: Bool = true,
     launchAtLogin: Bool = false,
     keepDictationAudio: Bool = true,
@@ -77,6 +80,7 @@ public struct Settings: Codable, Sendable, Equatable {
     self.shortcuts = shortcuts
     self.microphoneID = microphoneID
     self.playSounds = playSounds
+    self.muteWhileDictating = muteWhileDictating
     self.showPill = showPill
     self.launchAtLogin = launchAtLogin
     self.keepDictationAudio = keepDictationAudio
@@ -143,7 +147,8 @@ public struct Settings: Codable, Sendable, Equatable {
   private enum CodingKeys: String, CodingKey {
     case userName, onboardedAt, transcriptionModel, textModel, language, apiBaseURL, smartFormatting, styles
     case shortcuts
-    case microphoneID, playSounds, showPill, launchAtLogin, keepDictationAudio, historyRetention, meetings
+    case microphoneID, playSounds, muteWhileDictating, showPill, launchAtLogin, keepDictationAudio
+    case historyRetention, meetings
     case agentTasksNeedOK
   }
 
@@ -170,6 +175,8 @@ public struct Settings: Codable, Sendable, Equatable {
     }
     microphoneID = try c.decodeIfPresent(String.self, forKey: .microphoneID)
     playSounds = try c.decodeIfPresent(Bool.self, forKey: .playSounds) ?? d.playSounds
+    muteWhileDictating =
+      try c.decodeIfPresent(Bool.self, forKey: .muteWhileDictating) ?? d.muteWhileDictating
     showPill = try c.decodeIfPresent(Bool.self, forKey: .showPill) ?? d.showPill
     launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
     keepDictationAudio = try c.decodeIfPresent(Bool.self, forKey: .keepDictationAudio) ?? d.keepDictationAudio
@@ -199,6 +206,7 @@ public struct Settings: Codable, Sendable, Equatable {
     )
     try c.encodeIfPresent(microphoneID, forKey: .microphoneID)
     try c.encode(playSounds, forKey: .playSounds)
+    try c.encode(muteWhileDictating, forKey: .muteWhileDictating)
     try c.encode(showPill, forKey: .showPill)
     try c.encode(launchAtLogin, forKey: .launchAtLogin)
     try c.encode(keepDictationAudio, forKey: .keepDictationAudio)

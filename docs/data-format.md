@@ -77,6 +77,7 @@ The examples below were written by the app itself, from made-up data.
     "keepAudio" : true,
     "offerCalendarMeetings" : false
   },
+  "muteWhileDictating" : true,
   "onboardedAt" : "2026-11-02T08:15:00Z",
   "playSounds" : true,
   "shortcuts" : {
@@ -141,6 +142,9 @@ The examples below were written by the app itself, from made-up data.
   `grok-…` goes to xAI (`api.x.ai`), `gemini-…` to Google (`generativelanguage.googleapis.com`)
   and `claude-…` to Anthropic (text only), each with that company's own key. Any other name
   goes to OpenAI, or to the server in `apiBaseURL`.
+- `muteWhileDictating` (Mac only, on unless you turn it off): the Mac's sound output is muted
+  while a dictation is recorded, and comes back when it ends. Sound you had muted yourself
+  stays muted.
 - `agentTasksNeedOK` (off unless you turn it on, in Settings > Agents): every daily task an AI
   tool adds waits for your OK, even when the tool asks to put it straight on your list.
 - `language` is a two-letter code such as `en`. It is left out when the language is to be
