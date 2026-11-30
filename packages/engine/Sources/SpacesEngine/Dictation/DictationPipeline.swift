@@ -59,12 +59,15 @@ struct DictationPipeline: Sendable {
     max(4_000, 2 * length + 2_000)
   }
 
-  /// Gets ready for a `run` that will follow soon: the transcriber opens or checks its
-  /// connection. Nothing that was said is sent. Does nothing while the server address in the
-  /// settings cannot be used.
+  /// Gets ready for a `run` that will follow soon: the transcriber and the text model open or
+  /// check their connections, side by side, so neither the upload nor the tidying waits for one.
+  /// Nothing that was said is sent. A server that cannot be used is left alone.
   func prepare() async {
-    guard (try? await library.settings().apiServer()) != nil else { return }
-    await transcriber.prepare()
+    guard let settings = try? await library.settings() else { return }
+    let (transcriber, languageModel) = (transcriber, languageModel)
+    async let speech: Void = transcriber.prepare()
+    async let text: Void = languageModel.prepare(for: settings.textModel)
+    _ = await (speech, text)
   }
 
   /// The longest the tidying of a dictation may take, in seconds. When the language model has

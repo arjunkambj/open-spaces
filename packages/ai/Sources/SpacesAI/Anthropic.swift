@@ -11,7 +11,8 @@ import SpacesDomain
 /// Anthropic turns no speech into text, so Claude only does the text work: tidying
 /// dictations, following spoken commands and writing meeting notes.
 ///
-/// Every call throws `SpacesError.anthropic`, or `CancellationError` when its task is cancelled.
+/// Every call throws `SpacesError.provider(.anthropic, …)`, or `CancellationError` when its task
+/// is cancelled.
 public struct Anthropic: Sendable {
   private let client: Client
 
@@ -25,46 +26,11 @@ public struct Anthropic: Sendable {
 
   /// Asks Anthropic whether `key` works, without storing it.
   ///
-  /// Throws `SpacesError.anthropic(.invalidAPIKey)` when Anthropic turns the key down,
-  /// `.anthropic(.missingAPIKey)` when `key` is empty, and `.anthropic(.network)` when
+  /// Throws `SpacesError.provider(.anthropic, .invalidAPIKey)` when Anthropic turns the key
+  /// down, `.missingAPIKey` inside it when `key` is empty, and `.network` inside it when
   /// Anthropic cannot be reached.
   public func check(key: String) async throws {
-    try await Anthropic.worded {
-      // Listing models is free and needs a working key.
-      let reply = try await client.send(key: .given(key), budget: 20) { _ in
-        Client.Call(method: "GET", path: "models", wait: 6)
-      }
-      // A sign-in page from a hotel network also answers "200 OK", so make sure this is Anthropic talking.
-      guard (try? JSONSerialization.jsonObject(with: reply)) is [String: Any] else {
-        throw SpacesError.invalidResponse("the server did not answer like Anthropic")
-      }
-    }
-  }
-
-  /// Runs `work` and words any `SpacesError` it throws for Anthropic.
-  static func worded<T>(_ work: () async throws -> T) async throws -> T {
-    do {
-      return try await work()
-    } catch let error as SpacesError {
-      if case .anthropic = error { throw error }
-      throw SpacesError.anthropic(error)
-    }
-  }
-}
-
-/// Sends each prompt to the company whose model it names: a Claude model (`claude-…`) to
-/// Anthropic, any other to the OpenAI server the settings name.
-public struct ModelRouter: LanguageModel {
-  private let openAI: any LanguageModel
-  private let anthropic: any LanguageModel
-
-  public init(openAI: any LanguageModel, anthropic: any LanguageModel) {
-    self.openAI = openAI
-    self.anthropic = anthropic
-  }
-
-  public func complete(_ request: CompletionRequest) async throws -> String {
-    try await (Settings.isClaude(request.model) ? anthropic : openAI).complete(request)
+    try await client.check(key: key, path: "models", for: .anthropic)
   }
 }
 
@@ -78,6 +44,8 @@ public struct ModelRouter: LanguageModel {
 struct AnthropicLanguageModel: LanguageModel {
   let client: Client
 
+  func prepare(for model: String) async { await client.prepare() }
+
   /// Models that take `fallbacks`. Others are asked without.
   static let withFallbacks: Set<String> = [
     "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
@@ -85,7 +53,7 @@ struct AnthropicLanguageModel: LanguageModel {
   static let fallbackBeta = "server-side-fallback-2026-07-01"
 
   func complete(_ request: CompletionRequest) async throws -> String {
-    try await Anthropic.worded {
+    try await worded(.anthropic) {
       let schema = try request.jsonSchema.map(AnthropicLanguageModel.schema)
       // The same allowance as for OpenAI: about half a minute for a dictation, more for long notes.
       let size = Double(request.system.count + request.user.count)

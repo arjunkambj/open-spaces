@@ -404,6 +404,8 @@ extension Toolbox {
       "transcription_model": .string(settings.transcriptionModel),
       "text_model": .string(settings.textModel),
       "server": .string(settings.apiBaseURL == nil ? "openai" : "custom"),
+      "transcription_company": .string(settings.transcriptionProvider.company),
+      "text_company": .string(settings.textProvider.company),
       "smart_formatting": .bool(settings.smartFormatting),
       "history_retention": .string(settings.historyRetention.rawValue),
       "meetings": [
@@ -419,6 +421,8 @@ extension Toolbox {
       ("Transcription model", settings.transcriptionModel),
       ("Text model", settings.textModel),
       ("Server", server),
+      ("Speech goes to", settings.transcriptionProvider.company),
+      ("Text goes to", settings.textProvider.company),
       ("Smart formatting", settings.smartFormatting ? "on" : "off"),
       ("Keep history", settings.historyRetention.label),
       ("Meeting notes", settings.meetings.autoSummarize ? "written automatically" : "off"),

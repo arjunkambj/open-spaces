@@ -24,14 +24,16 @@ struct LiveTake: Sendable {
 
   /// Opens a session and feeds it the sound of `capture` until that ends.
   ///
-  /// Nothing is opened while the server address in the settings cannot be used.
+  /// Nothing is opened while the server address in the settings cannot be used, unless the
+  /// model belongs to a company whose own API is asked (see `AIProvider`).
   init(
     transcriber: any LiveTranscriber,
     library: any Library,
     capture: Task<Result<any CaptureSession, any Error>, Never>
   ) {
     let opening = Task { () -> (any LiveTranscription)? in
-      guard let settings = try? await library.settings(), (try? settings.apiServer()) != nil,
+      guard let settings = try? await library.settings(),
+        settings.transcriptionProvider != .openAI || (try? settings.apiServer()) != nil,
         let words = try? await library.words()
       else { return nil }
       let request = LiveTranscriptionRequest(

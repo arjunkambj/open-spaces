@@ -23,6 +23,8 @@ public struct SettingsScreen: View {
   @Environment(AppModel.self) private var model
   @State private var selection: SettingsSection
   @State private var dialog: SettingsDialog?
+  /// The company the last key dialog was about.
+  @State private var lastProvider = AIProvider.anthropic
 
   public init(
     shortcuts: AnyView? = nil,
@@ -62,20 +64,27 @@ public struct SettingsScreen: View {
       .modal(isPresented: isShowing(.apiKey)) {
         APIKeyDialog(preview: preview) { dialog = nil }
       }
-      .modal(isPresented: isShowing(.claudeKey)) {
-        ClaudeKeyDialog { dialog = nil }
+      .onChange(of: dialog) { _, shown in
+        switch shown {
+        case .providerKey(let provider), .removeProviderKey(let provider): lastProvider = provider
+        default: break
+        }
+      }
+      .modal(isPresented: isShowingProviderKey) {
+        ProviderKeyDialog(provider: dialogProvider) { dialog = nil }
       }
       .dialog(
-        isPresented: isShowing(.removeClaudeKey),
-        title: "Remove your Anthropic key?",
-        subtitle: "Claude models stop working until you add a key again. OpenAI models keep working."
+        isPresented: isShowingRemoveProviderKey,
+        title: "Remove your \(dialogProvider.company) key?",
+        subtitle: ProviderCopy.removeWarning(dialogProvider)
       ) {
         EmptyView()
       } footer: {
         Button("Cancel") { dialog = nil }.buttonStyle(.spaces()).keyboardShortcut(.defaultAction)
         Button("Remove key") {
+          let provider = dialogProvider
           dialog = nil
-          model.run { try await $0.removeClaudeKey() }
+          model.run { try await $0.removeKey(for: provider) }
         }
         .buttonStyle(.spaces(.destructive))
       }
@@ -117,6 +126,33 @@ public struct SettingsScreen: View {
         if !shown, dialog == wanted { dialog = nil }
       }
     )
+  }
+
+  private var isShowingProviderKey: Binding<Bool> {
+    Binding(
+      get: { if case .providerKey = dialog { true } else { false } },
+      set: { shown in
+        if !shown, case .providerKey = dialog { dialog = nil }
+      }
+    )
+  }
+
+  private var isShowingRemoveProviderKey: Binding<Bool> {
+    Binding(
+      get: { if case .removeProviderKey = dialog { true } else { false } },
+      set: { shown in
+        if !shown, case .removeProviderKey = dialog { dialog = nil }
+      }
+    )
+  }
+
+  /// The company whose key the open key dialog is about. Kept after the dialog closes, so its
+  /// words do not change while it fades out.
+  private var dialogProvider: AIProvider {
+    switch dialog {
+    case .providerKey(let provider), .removeProviderKey(let provider): provider
+    default: lastProvider
+    }
   }
 
   // MARK: Layout
@@ -196,7 +232,10 @@ public struct SettingsScreen: View {
 
 /// The dialogs the settings screen can show over itself.
 enum SettingsDialog: Hashable, Sendable {
-  case apiKey, removeKey, claudeKey, removeClaudeKey, deleteHistory
+  case apiKey, removeKey, deleteHistory
+  /// The key of another company (Anthropic, xAI, Google).
+  case providerKey(AIProvider)
+  case removeProviderKey(AIProvider)
 }
 
 /// A starting state for the settings screen, for snapshots.

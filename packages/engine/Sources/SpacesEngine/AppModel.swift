@@ -59,8 +59,9 @@ public final class AppModel {
     public var host: HostActions
     /// Asks the server the settings name whether a key works. Throws `SpacesError` when it does not.
     public var checkAPIKey: @Sendable (String) async throws -> Void
-    /// Asks Anthropic whether a key works, for Claude models. Throws `SpacesError` when it does not.
-    public var checkClaudeKey: @Sendable (String) async throws -> Void
+    /// Asks another company (Anthropic, xAI, Google) whether a key for its models works. Throws
+    /// `SpacesError` when it does not.
+    public var checkProviderKey: @Sendable (AIProvider, String) async throws -> Void
 
     public init(
       library: any Library,
@@ -74,7 +75,7 @@ public final class AppModel {
       calendar: (any MeetingCalendar)? = nil,
       host: HostActions = HostActions(),
       checkAPIKey: @escaping @Sendable (String) async throws -> Void,
-      checkClaudeKey: @escaping @Sendable (String) async throws -> Void
+      checkProviderKey: @escaping @Sendable (AIProvider, String) async throws -> Void
     ) {
       self.library = library
       self.secrets = secrets
@@ -87,7 +88,7 @@ public final class AppModel {
       self.calendar = calendar
       self.host = host
       self.checkAPIKey = checkAPIKey
-      self.checkClaudeKey = checkClaudeKey
+      self.checkProviderKey = checkProviderKey
     }
   }
 
@@ -102,7 +103,7 @@ public final class AppModel {
   public let dictation: DictationEngine
   public let meetings: MeetingEngine
   private let checkAPIKey: @Sendable (String) async throws -> Void
-  private let checkClaudeKey: @Sendable (String) async throws -> Void
+  private let checkProviderKey: @Sendable (AIProvider, String) async throws -> Void
 
   // Live copy of the library
   public private(set) var settings = Settings()
@@ -118,8 +119,9 @@ public final class AppModel {
   /// Whether a key is saved for the server the settings name right now. A key saved for
   /// another server does not count: it is never sent to this one.
   public private(set) var hasAPIKey = false
-  /// Whether a key for Anthropic is saved, so Claude models can be used.
-  public private(set) var hasClaudeKey = false
+  /// The companies other than OpenAI (Anthropic, xAI, Google) with a key saved, so their
+  /// models can be used.
+  public private(set) var providerKeys: Set<AIProvider> = []
   /// False until the first `load()` has finished.
   public private(set) var isLoaded = false
   /// The most recent error from `run`, for screens to show. Set to `nil` to dismiss.
@@ -150,7 +152,7 @@ public final class AppModel {
     calendar = dependencies.calendar
     host = dependencies.host
     checkAPIKey = dependencies.checkAPIKey
-    checkClaudeKey = dependencies.checkClaudeKey
+    checkProviderKey = dependencies.checkProviderKey
     let checked = AddressChecked(
       library: dependencies.library,
       transcriber: dependencies.transcriber,
@@ -280,19 +282,38 @@ public final class AppModel {
     await refreshKeyState()
   }
 
-  /// Checks a key with Anthropic and stores it, for Anthropic, when it works. Claude models
-  /// use it. Throws `SpacesError` when it does not work.
-  public func saveClaudeKey(_ key: String) async throws {
+  /// The company whose key turning speech into text needs, when that key is not saved: `nil`
+  /// when dictation can start. OpenAI itself needs a key. A server of the person's own may
+  /// not, and an address that cannot be used is not a missing key either.
+  public var missingSpeechKey: AIProvider? {
+    let provider = settings.transcriptionProvider
+    guard provider == .openAI else { return providerKeys.contains(provider) ? nil : provider }
+    guard !hasAPIKey, let server = try? settings.apiServer(), server.isOpenAI else { return nil }
+    return .openAI
+  }
+
+  /// Whether a key is saved for `provider`. For `.openAI` this is `hasAPIKey`: the key of the
+  /// server the settings name.
+  public func hasKey(for provider: AIProvider) -> Bool {
+    provider == .openAI ? hasAPIKey : providerKeys.contains(provider)
+  }
+
+  /// Checks a key with another company (Anthropic, xAI, Google) and stores it, for that
+  /// company's API, when it works. Its models use it. Throws `SpacesError` when it does not work.
+  /// For OpenAI and the custom server, use `saveAPIKey`.
+  public func saveKey(_ key: String, for provider: AIProvider) async throws {
+    guard let server = provider.server else { return try await saveAPIKey(key) }
     let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { throw SpacesError.anthropic(.missingAPIKey) }
-    try await checkClaudeKey(trimmed)
-    try await secrets.setAPIKey(trimmed, host: APIServer.anthropicHost)
+    guard !trimmed.isEmpty else { throw SpacesError.provider(provider, .missingAPIKey) }
+    try await checkProviderKey(provider, trimmed)
+    try await secrets.setAPIKey(trimmed, host: server.host)
     await refreshKeyState()
   }
 
-  /// Removes the Anthropic key. Throws `SpacesError` when it could not be removed.
-  public func removeClaudeKey() async throws {
-    try await secrets.setAPIKey(nil, host: APIServer.anthropicHost)
+  /// Removes the key of another company. Throws `SpacesError` when it could not be removed.
+  public func removeKey(for provider: AIProvider) async throws {
+    guard let server = provider.server else { return try await removeAPIKey() }
+    try await secrets.setAPIKey(nil, host: server.host)
     await refreshKeyState()
   }
 
@@ -350,9 +371,14 @@ public final class AppModel {
     if stored.apiBaseURL != server { await refreshKeyState() }
   }
 
-  /// Works out `hasAPIKey` for the server the settings name now, and `hasClaudeKey`.
+  /// Works out `hasAPIKey` for the server the settings name now, and `providerKeys`.
   private func refreshKeyState() async {
-    hasClaudeKey = ((try? await secrets.apiKey(for: APIServer.anthropicHost)) ?? nil) != nil
+    var others: Set<AIProvider> = []
+    for provider in AIProvider.allCases {
+      guard let server = provider.server else { continue }
+      if ((try? await secrets.apiKey(for: server.host)) ?? nil) != nil { others.insert(provider) }
+    }
+    if others != providerKeys { providerKeys = others }
     let address = settings.apiBaseURL
     var saved = false
     if let server = try? APIServer(address: address) {
@@ -377,27 +403,38 @@ public final class AppModel {
 /// The OpenAI adapter refuses such an address too, when it is handed the address as text.
 /// This holds whatever the app wired in, for dictation and for meetings: a mistyped address
 /// is an error (`SpacesError.invalidServerAddress`), and never a reason to send audio to
-/// OpenAI instead. Settings that cannot be read send nothing either. A prompt for a Claude
-/// model goes to Anthropic, not to that server, so the address does not hold it up.
+/// OpenAI instead. Settings that cannot be read send nothing either. A request for a Claude,
+/// Grok or Gemini model goes to that company, not to that server, so the address does not hold
+/// it up.
 struct AddressChecked: Transcriber, LanguageModel {
   let library: any Library
   let transcriber: any Transcriber
   let languageModel: any LanguageModel
 
   func transcribe(_ request: TranscriptionRequest) async throws -> Transcript {
-    _ = try await library.settings().apiServer()
+    let settings = try await library.settings()
+    // A Claude name here goes to the OpenAI server: Anthropic turns no speech into text.
+    let provider = AIProvider(model: request.model)
+    if !provider.transcribes || provider.server == nil { _ = try settings.apiServer() }
     return try await transcriber.transcribe(request)
   }
 
   func complete(_ request: CompletionRequest) async throws -> String {
     let settings = try await library.settings()
-    if !Settings.isClaude(request.model) { _ = try settings.apiServer() }
+    if AIProvider(model: request.model).server == nil { _ = try settings.apiServer() }
     return try await languageModel.complete(request)
   }
 
   func prepare() async {
-    guard (try? await library.settings().apiServer()) != nil else { return }
+    guard let settings = try? await library.settings() else { return }
+    if settings.transcriptionProvider == .openAI, (try? settings.apiServer()) == nil { return }
     await transcriber.prepare()
+  }
+
+  func prepare(for model: String) async {
+    guard let settings = try? await library.settings() else { return }
+    if AIProvider(model: model).server == nil, (try? settings.apiServer()) == nil { return }
+    await languageModel.prepare(for: model)
   }
 }
 
@@ -425,8 +462,8 @@ extension AppModel {
         checkAPIKey: { key in
           if !key.hasPrefix("sk-") { throw SpacesError.invalidAPIKey }
         },
-        checkClaudeKey: { key in
-          if !key.hasPrefix("sk-ant-") { throw SpacesError.anthropic(.invalidAPIKey) }
+        checkProviderKey: { provider, key in
+          if key.count < 8 { throw SpacesError.provider(provider, .invalidAPIKey) }
         }
       )
     )

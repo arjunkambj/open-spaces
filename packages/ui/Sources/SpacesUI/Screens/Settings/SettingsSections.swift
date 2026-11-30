@@ -261,41 +261,16 @@ struct OpenAISettings: View {
         )
       }
     }
-    PageSection("Claude") {
+    PageSection("Other AI companies") {
       Card(padding: 0) {
-        VStack(alignment: .leading, spacing: Spaces.Space.xs) {
-          HStack(spacing: Spaces.Space.s) {
-            Text(ClaudeKeyField.label).spacesText(.bodyStrong)
-            Badge(
-              model.hasClaudeKey ? "Connected" : "Not connected",
-              tone: model.hasClaudeKey ? .success : model.settings.usesClaude ? .warning : .neutral
-            )
-          }
-          Text(ClaudeCopy.keyStatus(hasKey: model.hasClaudeKey, usesClaude: model.settings.usesClaude))
-            .spacesText(.caption)
-            .fixedSize(horizontal: false, vertical: true)
+        ForEach(Array(ProviderCopy.others.enumerated()), id: \.element) { index, provider in
+          if index > 0 { SettingsDivider() }
+          ProviderKeyRow(provider: provider, dialog: $dialog)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .padding(.horizontal, SetupMetrics.rowInset)
-        .padding(.top, Spaces.Space.l)
-        HStack(spacing: Spaces.Space.s) {
-          Button(model.hasClaudeKey ? "Change key" : "Add key") { dialog = .claudeKey }
-            .buttonStyle(.spaces(model.hasClaudeKey ? .secondary : .primary, size: .small))
-          if model.hasClaudeKey {
-            Button("Remove key") { dialog = .removeClaudeKey }
-              .buttonStyle(.spaces(.ghost, size: .small))
-          }
-          Spacer(minLength: Spaces.Space.s)
-          SetupLink("Get a key", url: SetupLinks.anthropicKeys)
-        }
-        .padding(.horizontal, SetupMetrics.rowInset)
-        .padding(.top, Spaces.Space.m)
-        .padding(.bottom, Spaces.Space.l)
       }
       SetupParagraph(
-        "Optional. Pick a Claude model as the text model below to have Claude tidy your words and "
-          + "write meeting notes. OpenAI still turns your voice into text. You pay Anthropic directly.",
+        "Optional. Pick a Grok or Gemini model below to use xAI or Google instead of OpenAI, "
+          + "for speech, text or both. Claude models only tidy text. You pay each company directly.",
         style: .caption
       )
     }
@@ -303,7 +278,7 @@ struct OpenAISettings: View {
       Card(padding: 0) {
         ModelPicker(
           title: "Transcription model",
-          description: "Turns your voice into text.",
+          description: "Turns your voice into text. Grok and Gemini models use your xAI or Google key.",
           suggested: SpacesDomain.Settings.suggestedTranscriptionModels,
           current: model.settings.transcriptionModel,
           isTyping: $typingTranscriptionModel
@@ -315,7 +290,7 @@ struct OpenAISettings: View {
           title: "Text model",
           description:
             "Tidies dictations, follows spoken commands and writes meeting notes. "
-            + "Claude models use your Anthropic key.",
+            + "Claude, Grok and Gemini models use that company's key.",
           suggested: SpacesDomain.Settings.suggestedTextModels,
           current: model.settings.textModel,
           isTyping: $typingTextModel
@@ -387,13 +362,76 @@ enum OpenAICopy {
   }
 }
 
-enum ClaudeCopy {
-  static func keyStatus(hasKey: Bool, usesClaude: Bool) -> String {
-    switch (hasKey, usesClaude) {
-    case (true, _): "Saved on this device only. It is sent only to Anthropic."
-    case (false, true): "Your text model is a Claude model. Add your Anthropic key to use it."
-    case (false, false): "Add a key to use Claude models. It is saved on this device only."
+/// One company's key (Anthropic, xAI, Google): whether it is saved, and buttons to add,
+/// change or remove it.
+struct ProviderKeyRow: View {
+  let provider: AIProvider
+  @Binding var dialog: SettingsDialog?
+
+  @Environment(AppModel.self) private var model
+
+  var body: some View {
+    let hasKey = model.hasKey(for: provider)
+    let inUse = model.settings.providersInUse.contains(provider)
+    VStack(alignment: .leading, spacing: 0) {
+      VStack(alignment: .leading, spacing: Spaces.Space.xs) {
+        HStack(spacing: Spaces.Space.s) {
+          Text(ProviderCopy.keyLabel(provider)).spacesText(.bodyStrong)
+          Badge(
+            hasKey ? "Connected" : "Not connected",
+            tone: hasKey ? .success : inUse ? .warning : .neutral
+          )
+        }
+        Text(ProviderCopy.keyStatus(provider, hasKey: hasKey, inUse: inUse))
+          .spacesText(.caption)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .combine)
+      .padding(.horizontal, SetupMetrics.rowInset)
+      .padding(.top, Spaces.Space.l)
+      HStack(spacing: Spaces.Space.s) {
+        Button(hasKey ? "Change key" : "Add key") { dialog = .providerKey(provider) }
+          .buttonStyle(.spaces(hasKey ? .secondary : .primary, size: .small))
+          .accessibilityLabel(hasKey ? "Change \(provider.company) key" : "Add \(provider.company) key")
+        if hasKey {
+          Button("Remove key") { dialog = .removeProviderKey(provider) }
+            .buttonStyle(.spaces(.ghost, size: .small))
+            .accessibilityLabel("Remove \(provider.company) key")
+        }
+        Spacer(minLength: Spaces.Space.s)
+        if let url = SetupLinks.keys(for: provider) { SetupLink("Get a key", url: url) }
+      }
+      .padding(.horizontal, SetupMetrics.rowInset)
+      .padding(.top, Spaces.Space.m)
+      .padding(.bottom, Spaces.Space.l)
     }
+  }
+}
+
+enum ProviderCopy {
+  /// The companies with a key of their own, in the order the settings show them.
+  static let others: [AIProvider] = [.xAI, .gemini, .anthropic]
+
+  static func keyLabel(_ provider: AIProvider) -> String {
+    switch provider {
+    case .gemini: "Google Gemini API key"
+    default: "\(provider.company) API key"
+    }
+  }
+
+  static func keyStatus(_ provider: AIProvider, hasKey: Bool, inUse: Bool) -> String {
+    let company = provider.company
+    switch (hasKey, inUse) {
+    case (true, _): return "Saved on this device only. It is sent only to \(company)."
+    case (false, true): return "You picked a \(provider.family) model. Add your \(company) key to use it."
+    case (false, false):
+      return "Add a key to use \(provider.family) models. It is saved on this device only."
+    }
+  }
+
+  static func removeWarning(_ provider: AIProvider) -> String {
+    "\(provider.family) models stop working until you add a key again. Other models keep working."
   }
 }
 

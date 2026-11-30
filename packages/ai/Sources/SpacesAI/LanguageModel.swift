@@ -12,8 +12,24 @@ import SpacesDomain
 /// models refuse a temperature, and some refuse the lowest effort.
 /// When the server refuses it, the request is sent once more without it, and later requests
 /// to that model leave it out from the start.
+///
+/// xAI and Gemini speak the same API, so their text models are asked through this too, with
+/// their own `path` and their own words for effort (`effort`).
+///
+/// With `priority`, a company's own API (OpenAI itself, Google, xAI) is asked for its priority
+/// tier (`service_tier`): it costs more and answers about twice as fast, and someone is
+/// waiting. A server of the person's own is never asked for it. A server that refuses it is
+/// asked again without it.
 struct OpenAILanguageModel: LanguageModel {
   let client: Client
+  /// The endpoint under the API folder.
+  var path = "chat/completions"
+  /// The `reasoning_effort` to send for a model and an effort, or `nil` to send none.
+  var effort: @Sendable (_ model: String, _ effort: CompletionRequest.Effort) -> String? = { $1.rawValue }
+  /// Whether to ask a company's own API for its priority tier.
+  var priority = false
+
+  func prepare(for model: String) async { await client.prepare() }
 
   func complete(_ request: CompletionRequest) async throws -> String {
     let format = try request.jsonSchema.map(OpenAILanguageModel.format)
@@ -28,14 +44,20 @@ struct OpenAILanguageModel: LanguageModel {
     // connection. Anything else (a command, meeting notes) gets most of the allowance first,
     // and so does a server of the person's own: a model on their own machine is slower, and
     // asking it twice only makes it slower still.
+    // Some companies' models cannot skip thinking: asked for none, they get the least they
+    // take (`low`, `minimal`). Those are given the longer wait.
+    let effortWord = request.effort.flatMap { effort(request.model, $0) }
+    let skipsThinking = effortWord == nil || effortWord == CompletionRequest.Effort.none.rawValue
     let quick =
-      request.effort == CompletionRequest.Effort.none
-      ? await client.usesOpenAI() : false
+      request.effort == CompletionRequest.Effort.none && skipsThinking
+      ? await client.isHosted() : false
+    let fast = priority ? await client.isHosted() : false
+    let path = path
     let wait = quick ? min(budget * 0.4, 3 + Double(request.user.count) / 250) : budget * 0.6
 
     let data = try await client.send(
       scope: request.model,
-      optional: ["temperature", "reasoning_effort"],
+      optional: ["temperature", "reasoning_effort", "service_tier"],
       budget: budget
     ) { leftOut in
       var messages: [[String: String]] = []
@@ -45,14 +67,13 @@ struct OpenAILanguageModel: LanguageModel {
       if let temperature = request.temperature, !leftOut.contains("temperature") {
         body["temperature"] = temperature
       }
-      if let effort = request.effort, !leftOut.contains("reasoning_effort") {
-        body["reasoning_effort"] = effort.rawValue
-      }
+      if let effortWord, !leftOut.contains("reasoning_effort") { body["reasoning_effort"] = effortWord }
+      if fast, !leftOut.contains("service_tier") { body["service_tier"] = "priority" }
       if let format { body["response_format"] = format.value }
       guard let json = try? JSONSerialization.data(withJSONObject: body) else {
         throw SpacesError.invalidResponse("the request could not be written")
       }
-      return Client.Call(method: "POST", path: "chat/completions", body: .json(json), wait: wait)
+      return Client.Call(method: "POST", path: path, body: .json(json), wait: wait)
     }
 
     let text = try OpenAILanguageModel.text(in: data)

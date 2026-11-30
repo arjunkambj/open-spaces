@@ -119,7 +119,7 @@ enum MeetingsSnapshots {
         target: FakeTextTarget(),
         permissions: FakePermissions(statuses: [.microphone: microphone, .systemAudio: .granted]),
         checkAPIKey: { _ in },
-        checkClaudeKey: { _ in }
+        checkProviderKey: { _, _ in }
       )
     )
   }

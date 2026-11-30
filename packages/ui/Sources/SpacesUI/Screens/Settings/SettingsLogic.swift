@@ -124,16 +124,6 @@ enum ServerAddress: Equatable, Sendable {
 
 /// Whether the screens should ask for a key.
 enum KeyNeed {
-  /// True when requests go to OpenAI itself and no key is saved for it: nothing can work.
-  ///
-  /// A server the person set may not need a key at all, so the lack of one is no warning
-  /// there; when that server does ask for a key, the failed dictation or meeting says so by
-  /// name. An address that cannot be used is not a missing key either.
-  static func isMissing(hasKey: Bool, settings: Settings) -> Bool {
-    guard !hasKey, let server = try? settings.apiServer() else { return false }
-    return server.isOpenAI
-  }
-
   /// Whether a saved key is one for the server being typed, when `hasKey` is about the server
   /// the stored settings name. A key belongs to one host and is never sent to another.
   static func savedKeyApplies(hasKey: Bool, stored: Settings, typed: ServerAddress) -> Bool {
@@ -351,6 +341,18 @@ enum AppVersion {
 enum SetupLinks {
   static let openAIKeys = URL(string: "https://platform.openai.com/api-keys")!
   static let anthropicKeys = URL(string: "https://platform.claude.com/settings/keys")!
+  static let xAIKeys = URL(string: "https://console.x.ai")!
+  static let geminiKeys = URL(string: "https://aistudio.google.com/apikey")!
+
+  /// Where to get a key for `provider`. `nil` for OpenAI, whose link depends on the server.
+  static func keys(for provider: AIProvider) -> URL? {
+    switch provider {
+    case .openAI: nil
+    case .anthropic: anthropicKeys
+    case .xAI: xAIKeys
+    case .gemini: geminiKeys
+    }
+  }
   static let agentsGuide = URL(string: "https://github.com/arjunkambj/open-spaces/blob/main/docs/agents.md")!
   static let repository = URL(string: "https://github.com/arjunkambj/open-spaces")!
 }

@@ -19,6 +19,21 @@ struct Client: Sendable {
     case openAI
     /// Anthropic: `x-api-key` and the API version. Always needs a key.
     case anthropic
+    /// A company's own API that takes `Authorization: Bearer` (xAI, Gemini's OpenAI-style
+    /// endpoints). Always needs a key.
+    case bearer
+    /// Google's own Gemini endpoints: `x-goog-api-key`. Always needs a key.
+    case google
+
+    /// Sets the key on a request in the way this kind of server wants it.
+    func authorize(_ request: inout URLRequest, key: String?) {
+      guard let key else { return }
+      switch self {
+      case .openAI, .bearer: request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+      case .anthropic: request.setValue(key, forHTTPHeaderField: "x-api-key")
+      case .google: request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+      }
+    }
   }
 
   /// The API version sent to Anthropic.
@@ -119,6 +134,13 @@ struct Client: Sendable {
     (try? await server())?.isOpenAI ?? false
   }
 
+  /// Whether requests go to a big company's API (OpenAI itself, Anthropic, xAI, Google), which
+  /// answers quickly, rather than to a server of the person's own, which may be a slow model
+  /// on their own machine.
+  func isHosted() async -> Bool {
+    dialect != .openAI ? true : await usesOpenAI()
+  }
+
   /// Gets a working connection to the server ready, so the request that follows starts at once.
   ///
   /// Sends one small question that carries no key, no audio and no text, and only when a real
@@ -135,9 +157,9 @@ struct Client: Sendable {
     }
   }
 
-  /// A WebSocket to `path` under the API folder of the server the settings name, not yet
-  /// started. It carries that server's key, and only that server's. It follows no redirect
-  /// to another host.
+  /// A WebSocket to `path` under the API folder of the server the settings name (or, when
+  /// `path` starts with `/`, at that path on the server's host), not yet started. It carries
+  /// that server's key, and only that server's. It follows no redirect to another host.
   ///
   /// - Throws: `SpacesError`, before anything is sent, when a request could not be sent
   ///   either: the address cannot be used, or there is no key for OpenAI.
@@ -146,7 +168,7 @@ struct Client: Sendable {
     guard var parts = URLComponents(url: server.root, resolvingAgainstBaseURL: true) else {
       throw SpacesError.network("the server address is not valid")
     }
-    parts.path += "/" + path
+    parts.path = path.hasPrefix("/") ? path : parts.path + "/" + path
     parts.scheme = parts.scheme?.lowercased() == "http" ? "ws" : "wss"
     parts.queryItems = (parts.queryItems ?? []) + query
     guard let url = parts.url else { throw SpacesError.network("the server address is not valid") }
@@ -154,7 +176,7 @@ struct Client: Sendable {
     request.timeoutInterval = 10
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     request.httpShouldHandleCookies = false
-    if let key = server.key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+    dialect.authorize(&request, key: server.key)
     let task = connections.current().webSocketTask(with: request)
     task.delegate = SameHostRedirects()
     return task
@@ -220,7 +242,7 @@ struct Client: Sendable {
     // A pasted key often carries a stray space or line break.
     let key = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     guard !key.isEmpty else {
-      if server.isOpenAI || dialect == .anthropic { throw SpacesError.missingAPIKey }
+      if server.isOpenAI || dialect != .openAI { throw SpacesError.missingAPIKey }
       return Server(root: server.root, key: nil)
     }
     // Anything else cannot travel in a header, so no server would take it.
@@ -350,11 +372,8 @@ struct Client: Sendable {
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     request.httpShouldHandleCookies = false
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    switch dialect {
-    case .openAI:
-      if let key = server.key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-    case .anthropic:
-      if let key = server.key { request.setValue(key, forHTTPHeaderField: "x-api-key") }
+    dialect.authorize(&request, key: server.key)
+    if dialect == .anthropic {
       request.setValue(Client.anthropicVersion, forHTTPHeaderField: "anthropic-version")
     }
     for (name, value) in call.headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -507,6 +526,9 @@ private struct Failure {
     switch status {
     case 401:
       error = SpacesError.invalidAPIKey
+    case 400 where refusal.isBadKey, 403 where refusal.isBadKey:
+      // xAI and Google answer a wrong key with 400, not 401.
+      error = SpacesError.invalidAPIKey
     case 429 where refusal.isOutOfCredit:
       // Waiting does not bring credit back, so pass on what the server said instead of "try again in a moment".
       error = refusal
@@ -538,7 +560,8 @@ private struct Failure {
 }
 
 /// An error answer from the server. OpenAI's look like `{"error": {"message", "type", "param", "code"}}`,
-/// Anthropic's like `{"type": "error", "error": {"type", "message"}}`.
+/// Anthropic's like `{"type": "error", "error": {"type", "message"}}`, Google's like
+/// `{"error": {"code", "message", "status"}}` (sometimes inside a list), xAI's like `{"code", "error"}`.
 struct Refusal: Error {
   var status: Int
   /// What the server said, on one line. May repeat the key back: show `asSpacesError` instead.
@@ -552,13 +575,15 @@ struct Refusal: Error {
   init(status: Int, body: Data) {
     self.status = status
     raw = String(decoding: body.prefix(4_000), as: UTF8.self).lowercased()
-    let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+    let parsed = try? JSONSerialization.jsonObject(with: body)
+    // Google's OpenAI-style endpoints wrap the answer in a list of one.
+    let json = parsed as? [String: Any] ?? (parsed as? [[String: Any]])?.first
     var message: String?
     if let detail = json?["error"] as? [String: Any] {
       message = detail["message"] as? String
       parameter = detail["param"] as? String
       code = detail["code"] as? String
-      type = detail["type"] as? String
+      type = detail["type"] as? String ?? detail["status"] as? String
     } else {
       // Other servers keep it simpler: {"error": "..."}, {"message": "..."} or {"detail": "..."}.
       message = ["error", "message", "detail"].lazy.compactMap { json?[$0] as? String }.first
@@ -580,6 +605,12 @@ struct Refusal: Error {
       "organization_usage_limit_exceeded",
     ]
     return [code, type].compactMap { $0 }.contains(where: billing.contains)
+  }
+
+  /// The server turned down the key (xAI and Google say so with a 400).
+  var isBadKey: Bool {
+    ["incorrect api key", "api key not valid", "api_key_invalid", "please pass a valid api key"]
+      .contains(where: raw.contains)
   }
 
   /// The one optional setting this answer says the server will not take, if any.

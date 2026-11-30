@@ -143,13 +143,13 @@ export const privacy = {
       title: "Stays on your Mac",
       items: [
         "History, meetings, dictionary and settings, as plain files in one folder. Read them, back them up or delete them.",
-        "Your OpenAI API key, in a private file only your account can open.",
+        "Your API keys, in a private file only your account can open.",
       ],
     },
     {
-      title: "Goes to OpenAI, or a server you choose",
+      title: "Goes to the AI company you chose",
       items: [
-        "Your audio, and the text made from it.",
+        "Your audio, and the text made from it. That is OpenAI or a server of your own, unless you pick a Grok, Gemini or Claude model: then that work goes to xAI, Google or Anthropic.",
         "Your name, your dictionary words and the name of the app you are typing into, to get spelling and style right.",
         "In command mode, the text you selected. For meeting notes and questions, that meeting's title, transcript and notes.",
       ],
@@ -161,7 +161,7 @@ export const privacy = {
       ],
     },
   ],
-  note: "Your key is sent only to the server it was saved for. What you send to OpenAI is covered by OpenAI's own data rules, and you pay OpenAI for what you use.",
+  note: "Each key is sent only to the server it was saved for. What you send to OpenAI, xAI, Google or Anthropic is covered by their own data rules, and you pay them for what you use.",
   thisPage: "This page has no analytics and no cookies. Everything on it, its scripts included, comes from this site.",
 } as const;
 

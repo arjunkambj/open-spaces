@@ -69,11 +69,12 @@ public struct HomeScreen: View {
 
   /// Said only while it is true: without a key nothing can be turned into text.
   @ViewBuilder private var notice: some View {
-    if model.isLoaded && KeyNeed.isMissing(hasKey: model.hasAPIKey, settings: model.settings) {
+    if model.isLoaded, let provider = model.missingSpeechKey {
       Banner(
         .warning,
-        title: "Add your OpenAI key to start dictating",
-        message: "Open Settings, choose OpenAI and paste your key. It stays on this device."
+        title: "Add your \(provider.company) key to start dictating",
+        message:
+          "Open Settings, choose AI keys and paste your \(provider.company) key. It stays on this device."
       )
     }
   }
