@@ -105,6 +105,8 @@ enum Composition {
     )
     late.controls = controls
     target.onCopied = { [weak controls] in controls?.noteCopied() }
+    target.onNoTextField = { [weak controls] text in controls?.offerCopy(text) }
+    controls.copy = { text in target.copy(text) }
     return Parts(model: model, controls: controls, updater: updater)
   }
 

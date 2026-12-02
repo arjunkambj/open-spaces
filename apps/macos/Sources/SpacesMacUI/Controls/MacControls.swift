@@ -62,6 +62,8 @@ public final class MacControls {
       case keyboardSettings
       /// Record a meeting for this call on the calendar.
       case recordMeeting(CalendarEvent)
+      /// Put this dictated text on the clipboard.
+      case copy(String)
     }
 
     /// The words on the two buttons of a notice that asks something.
@@ -113,6 +115,8 @@ public final class MacControls {
 
   /// Shows a part of the app. Set by the app; does nothing until then.
   @ObservationIgnored public var open: @MainActor (Destination) -> Void = { _ in }
+  /// Puts text on the clipboard for the user to keep. Set by the app; does nothing until then.
+  @ObservationIgnored public var copy: @MainActor (String) -> Void = { _ in }
   /// The shortcut monitor, for the shortcut recorder to pause. `nil` when shortcuts are off (the demo).
   @ObservationIgnored public let monitor: ShortcutMonitor?
   /// What macOS does on the fn (Globe) key, and the way to switch that off.
@@ -135,6 +139,8 @@ public final class MacControls {
   private static let noticeTime: Duration = .seconds(5)
   /// How long a notice that asks something stays up: long enough to read it and decide.
   private static let questionTime: Duration = .seconds(20)
+  /// How long the offer to copy text that found no text box stays up.
+  private static let copyOfferTime: Duration = .seconds(10)
   /// How long a held key waits for the last dictation before a notice says why nothing is recorded yet.
   private static let busyNoticeDelay: Duration = .milliseconds(600)
   /// How often the calendar is looked at for a call that has started.
@@ -747,6 +753,9 @@ public final class MacControls {
     case .keyboardSettings: GlobeKey.openSettings()
     case .permission(let permission): requestPermission(permission)
     case .recordMeeting(let call): record(call)
+    case .copy(let text):
+      copy(text)
+      noteCopied()
     case nil: break
     }
   }
@@ -776,6 +785,22 @@ public final class MacControls {
   public func noteCopied() {
     show(Notice(message: "Copied to the clipboard", isProblem: false))
   }
+
+  /// Offers to copy dictated text that was pasted where no text box was selected, so it is not lost.
+  public func offerCopy(_ text: String) {
+    show(
+      Notice(
+        message: Self.copyOfferMessage,
+        fix: .copy(text),
+        isProblem: false,
+        answers: Notice.Answers(yes: "Copy", no: "Close")
+      ),
+      for: Self.copyOfferTime
+    )
+  }
+
+  /// The words of the copy offer.
+  public static let copyOfferMessage = "No text box was selected, so your text may not have gone in."
 
   /// - time: how long it stays up.
   private func show(_ notice: Notice, for time: Duration = noticeTime) {

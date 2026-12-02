@@ -15,6 +15,10 @@ import SpacesDomain
 /// pressed, and the user's clipboard is put back a moment later. This works
 /// the same in native, web and Electron apps, and replaces the selection.
 ///
+/// When the app in front clearly has no text box with the cursor in it, the
+/// text is still pasted (some apps take a paste anyway), and `onNoTextField`
+/// gets the text so the user can be offered a copy of it.
+///
 /// Typing into another app needs the Accessibility permission. Without it
 /// `insert` throws, `selectedText` returns nil and browser pages are not
 /// recognised.
@@ -30,6 +34,9 @@ public final class MacTextTarget: TextTarget {
   /// Called when text was put on the clipboard instead of typed, because
   /// Spaces was in front with no text field of its own in use.
   public var onCopied: (@MainActor () -> Void)?
+  /// Called with the text after it was pasted into an app that has no text box
+  /// selected, where it most likely went nowhere.
+  public var onNoTextField: (@MainActor (String) -> Void)?
 
   private let clipboard = BorrowedPasteboard(.general)
   private let ownPID = ProcessInfo.processInfo.processIdentifier
@@ -93,6 +100,11 @@ public final class MacTextTarget: TextTarget {
     }
     guard AXIsProcessTrusted() else { throw SpacesError.permissionDenied(.accessibility) }
     await waitForModifiersToLift()
+    // Asked just before pasting, so the answer is about where the paste lands.
+    var takesText: Bool?
+    if !isInFront(), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+      takesText = await Task.detached { FrontApp.focusTakesText(pid: pid) }.value
+    }
     restore?.cancel()
     clipboard.borrow()
     clipboard.place(text)
@@ -102,6 +114,13 @@ public final class MacTextTarget: TextTarget {
       guard !Task.isCancelled else { return }
       clipboard.giveBack()
     }
+    if takesText == false { onNoTextField?(text) }
+  }
+
+  /// Puts `text` on the clipboard for the user to keep, in place of what was there.
+  public func copy(_ text: String) {
+    restore?.cancel()
+    clipboard.keep(text)
   }
 
   // MARK: - Which app
