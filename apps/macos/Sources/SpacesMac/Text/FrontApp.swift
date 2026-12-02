@@ -23,6 +23,22 @@ enum FrontApp {
     return .text(text)
   }
 
+  /// Whether the focused element of the app with `pid` takes typed text: a text field or area,
+  /// or something inside an editable part of a web page. `nil` when the app would not say
+  /// (many web and Electron apps), so only `false` means there is surely no place to type.
+  static func focusTakesText(pid: pid_t) -> Bool? {
+    let app = element(forApp: pid)
+    guard let focused = child(of: app, "AXFocusedUIElement") else { return nil }
+    if let role = string(of: focused, "AXRole"), textRoles.contains(role) { return true }
+    // Browsers mark everything inside an editable part of a page (contenteditable) this way.
+    if attribute(of: focused, "AXEditableAncestor") != nil { return true }
+    var settable: DarwinBoolean = false
+    let canSet = AXUIElementIsAttributeSettable(focused, "AXValue" as CFString, &settable) == .success
+    return canSet && settable.boolValue && string(of: focused, "AXValue") != nil
+  }
+
+  private static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
+
   /// The title of the front window of the app with `pid`, and the address of
   /// the page it shows when the app offers it (Safari does).
   static func frontWindow(pid: pid_t) -> (title: String?, url: String?) {

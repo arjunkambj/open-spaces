@@ -123,6 +123,10 @@ public enum MacSnapshots {
       ("Meeting, pill hidden", PillState(look: .hidden, meetingSince: meeting)),
       ("Copied", PillState(look: .notice("Copied to the clipboard", canFix: false, isProblem: false))),
       (
+        "No text box",
+        PillState(look: .question(MacControls.copyOfferMessage, yes: "Copy", no: "Close"))
+      ),
+      (
         "A question",
         PillState(
           look: .question(
