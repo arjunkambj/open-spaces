@@ -99,11 +99,12 @@ public final class MacTextTarget: TextTarget {
       return
     }
     guard AXIsProcessTrusted() else { throw SpacesError.permissionDenied(.accessibility) }
+    await waitForModifiersToLift()
+    // Asked just before pasting, so the answer is about where the paste lands.
     var takesText: Bool?
     if !isInFront(), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
       takesText = await Task.detached { FrontApp.focusTakesText(pid: pid) }.value
     }
-    await waitForModifiersToLift()
     restore?.cancel()
     clipboard.borrow()
     clipboard.place(text)

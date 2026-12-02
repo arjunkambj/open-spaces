@@ -23,21 +23,31 @@ enum FrontApp {
     return .text(text)
   }
 
-  /// Whether the focused element of the app with `pid` takes typed text: a text field or area,
-  /// or something inside an editable part of a web page. `nil` when the app would not say
-  /// (many web and Electron apps), so only `false` means there is surely no place to type.
+  /// Whether the focused element of the app with `pid` takes typed text. `false` only when it
+  /// is surely something else: a button, a list of files, a picture. `nil` when it cannot be
+  /// told: the app would not say, or the focus is a whole window, group or web page, which in
+  /// web and Electron apps (Mail, Slack, VS Code) can hold a place to type that they hide.
   static func focusTakesText(pid: pid_t) -> Bool? {
     let app = element(forApp: pid)
     guard let focused = child(of: app, "AXFocusedUIElement") else { return nil }
-    if let role = string(of: focused, "AXRole"), textRoles.contains(role) { return true }
+    let role = string(of: focused, "AXRole")
+    if let role, textRoles.contains(role) { return true }
     // Browsers mark everything inside an editable part of a page (contenteditable) this way.
     if attribute(of: focused, "AXEditableAncestor") != nil { return true }
     var settable: DarwinBoolean = false
     let canSet = AXUIElementIsAttributeSettable(focused, "AXValue" as CFString, &settable) == .success
-    return canSet && settable.boolValue && string(of: focused, "AXValue") != nil
+    if canSet, settable.boolValue, string(of: focused, "AXValue") != nil { return true }
+    guard let role, notTextRoles.contains(role) else { return nil }
+    return false
   }
 
   private static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
+  /// Things that never take typed text. Tables and cells are left out: spreadsheets take a paste.
+  private static let notTextRoles: Set<String> = [
+    "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuBar",
+    "AXMenuItem", "AXSlider", "AXImage", "AXLink", "AXStaticText", "AXList", "AXOutline",
+    "AXBrowser", "AXScrollArea", "AXTabGroup", "AXToolbar", "AXDisclosureTriangle",
+  ]
 
   /// The title of the front window of the app with `pid`, and the address of
   /// the page it shows when the app offers it (Safari does).
