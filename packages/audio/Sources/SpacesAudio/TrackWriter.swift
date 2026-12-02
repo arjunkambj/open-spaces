@@ -33,7 +33,8 @@ final class TrackWriter {
 
   private let track: AudioTrack
   private let directory: URL
-  private let origin: TimeInterval
+  /// `HostClock` time that counts as second 0, moved on by every pause.
+  private var origin: TimeInterval
   /// Wanted file length in samples, or `nil` for one file.
   private let target: Int?
   /// How far either side of `target` a cut may land.
@@ -128,6 +129,21 @@ final class TrackWriter {
     // One file was asked for, so there is one even when nothing was captured.
     if target == nil, open == nil, emitted == 0 { openFile() }
     closeFile()
+  }
+
+  /// Before a pause: writes out what is waiting and, when cutting into files, finishes the
+  /// open file and emits it. A one-file capture keeps its file open.
+  func pause() {
+    drainResampler()
+    flushCarry()
+    if target != nil { closeFile() }
+  }
+
+  /// After a pause of `seconds`: leaves the paused time out of the timeline, so the sound
+  /// that comes next carries on where the sound before the pause ended.
+  func resume(after seconds: TimeInterval) {
+    origin += seconds
+    expected = expected.map { $0 + seconds }
   }
 
   /// Deletes the file being written.

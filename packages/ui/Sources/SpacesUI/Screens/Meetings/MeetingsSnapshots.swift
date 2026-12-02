@@ -17,6 +17,7 @@ enum MeetingsSnapshots {
       SnapshotCase("meetings-empty", model: { model([]) }) { screen() },
       SnapshotCase("meetings-live", model: { recording() }) { screen() },
       SnapshotCase("meetings-live-quiet", model: { recording(heard: false) }) { screen() },
+      SnapshotCase("meetings-live-paused", model: { recording(paused: true) }) { screen() },
       // The Mac could not record what it plays: the engine says so while the meeting goes on.
       SnapshotCase("meetings-live-microphone-only", model: { recording(microphoneOnly: true) }) { screen() },
       SnapshotCase("meetings-search", model: { model(MeetingSamples.many) }) {
@@ -84,6 +85,9 @@ enum MeetingsSnapshots {
       },
       SnapshotCase("meeting-gone", model: { model() }) { screen(UUID()) },
       SnapshotCase("meeting-live", model: { recording() }) { MeetingLiveSnapshot(tab: .transcript) },
+      SnapshotCase("meeting-live-paused", model: { recording(paused: true) }) {
+        MeetingLiveSnapshot(tab: .transcript)
+      },
       SnapshotCase("meeting-live-notes", model: { recording(heard: false) }) {
         MeetingLiveSnapshot(tab: .notes)
       },
@@ -126,7 +130,11 @@ enum MeetingsSnapshots {
 
   /// A model whose engine is recording, with a few lines already heard.
   @MainActor
-  private static func recording(heard: Bool = true, microphoneOnly: Bool = false) -> AppModel {
+  private static func recording(
+    heard: Bool = true,
+    microphoneOnly: Bool = false,
+    paused: Bool = false
+  ) -> AppModel {
     let capture = FakeAudioCapture()
     let lines = MeetingSamples.liveLines
     let transcriber = FakeTranscriber { request in
@@ -145,8 +153,10 @@ enum MeetingsSnapshots {
           "Only your microphone is being recorded. "
           + SpacesError.permissionDenied(.systemAudio).localizedDescription
       }
-      guard heard else { return }
-      for _ in 0..<3 { capture.sessions.last?.emit(duration: 30) }
+      if heard {
+        for _ in 0..<3 { capture.sessions.last?.emit(duration: 30) }
+      }
+      if paused { await model.meetings.pause() }
     }
     return model
   }

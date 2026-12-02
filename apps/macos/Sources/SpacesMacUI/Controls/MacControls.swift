@@ -603,6 +603,24 @@ public final class MacControls {
 
   // MARK: - Meetings
 
+  /// Pauses the meeting recording, or resumes it. The stop and start sounds say which.
+  /// When it cannot record again, a notice says why.
+  public func togglePauseMeeting() {
+    // A second press while the first is still working would read as a failed resume.
+    guard let live = model.meetings.live, !model.meetings.isChangingPause else { return }
+    let wasPaused = live.isPaused
+    Task { [weak self, model] in
+      await model.meetings.togglePause()
+      guard let self else { return }
+      if model.meetings.live?.isPaused != wasPaused {
+        self.play(wasPaused ? .start : .stop)
+      } else if wasPaused {
+        self.showMeetingProblem()
+        self.play(.error)
+      }
+    }
+  }
+
   /// Starts a meeting recording, or stops the one that is running.
   public func toggleMeeting() {
     let wasRecording = model.meetings.isRecording

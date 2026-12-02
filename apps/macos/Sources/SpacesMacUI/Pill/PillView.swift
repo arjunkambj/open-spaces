@@ -101,7 +101,7 @@ public struct PillView: View {
       showsRecording: controls.showsRecording,
       isWrappingUp: controls.isWrappingUp,
       notice: controls.notice,
-      meetingSince: model.meetings.live?.startedAt,
+      meeting: model.meetings.live?.clock,
       isEnabled: model.settings.isOnboarded && model.settings.showPill && !hidden,
       isHovered: pointer.isHovered,
       hintKeys: model.settings.shortcut(for: .pushToTalk)?.keyCaps ?? [],
@@ -125,6 +125,7 @@ public struct PillView: View {
       tapNotice: click { controls.fixNotice() },
       dismissNotice: click { controls.dismissNotice() },
       stopMeeting: click { controls.toggleMeeting() },
+      pauseMeeting: click { controls.togglePauseMeeting() },
       openMeeting: click {
         if let id = model.meetings.live?.meetingID { controls.open(.meeting(id)) }
       }
@@ -202,12 +203,13 @@ struct PillBody: View {
       if state.look != .hidden {
         capsule.transition(.opacity)
       }
-      if let since = state.meetingSince {
+      if let meeting = state.meeting {
         MeetingChip(
-          since: since,
+          clock: meeting,
           now: previewNow,
           isUpright: edge.isSide,
           open: actions.openMeeting,
+          pause: actions.pauseMeeting,
           stop: actions.stopMeeting
         )
         .transition(.opacity.combined(with: .scale(scale: 0.8)))
@@ -581,14 +583,18 @@ private struct PillAnswer: View {
   }
 }
 
-/// The red dot and timer of a meeting recording, with a stop button: in a row, or stacked
-/// (dot, time, stop) beside an upright pill. The time is always written level.
+/// The red dot and timer of a meeting recording, with pause and stop buttons: in a row, or
+/// stacked (dot, time, pause, stop) beside an upright pill. The time is always written level.
+/// While paused, a pause sign stands in for the dot and the time stands still.
 private struct MeetingChip: View {
-  let since: Date
+  let clock: MeetingEngine.Clock
   let now: Date?
   var isUpright = false
   let open: @MainActor () -> Void
+  let pause: @MainActor () -> Void
   let stop: @MainActor () -> Void
+
+  private var isPaused: Bool { clock.pausedAt != nil }
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: PillMetrics.thickness / 2, style: .continuous)
@@ -599,17 +605,30 @@ private struct MeetingChip: View {
     layout {
       Button(action: open) {
         layout {
-          Circle()
-            .fill(Spaces.Color.recording)
-            .frame(width: PillMetrics.dot, height: PillMetrics.dot)
-          clock
+          if isPaused {
+            Image(systemName: "pause.fill")
+              .spacesText(.caption, color: Spaces.Color.onInverse.opacity(0.7))
+              .imageScale(.small)
+              .frame(width: PillMetrics.dot, height: PillMetrics.dot)
+          } else {
+            Circle()
+              .fill(Spaces.Color.recording)
+              .frame(width: PillMetrics.dot, height: PillMetrics.dot)
+          }
+          time
         }
         .frame(maxWidth: isUpright ? .infinity : nil, maxHeight: isUpright ? nil : .infinity)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .help("Open this meeting")
-      .accessibilityLabel("Recording a meeting. Open it.")
+      .accessibilityLabel(isPaused ? "Meeting recording paused. Open it." : "Recording a meeting. Open it.")
+      PillRoundButton(
+        symbol: isPaused ? "record.circle" : "pause.fill",
+        label: isPaused ? "Resume the meeting recording" : "Pause the meeting recording",
+        isUpright: isUpright,
+        action: pause
+      )
       PillRoundButton(
         symbol: "stop.fill",
         label: "Stop the meeting recording",
@@ -629,24 +648,26 @@ private struct MeetingChip: View {
     }
   }
 
-  @ViewBuilder private var clock: some View {
+  @ViewBuilder private var time: some View {
     if let now {
       label(at: now)
+    } else if let pausedAt = clock.pausedAt {
+      label(at: pausedAt)
     } else {
-      TimelineView(.periodic(from: since, by: 1)) { timeline in label(at: timeline.date) }
+      TimelineView(.periodic(from: clock.startedAt, by: 1)) { timeline in label(at: timeline.date) }
     }
   }
 
   private func label(at date: Date) -> some View {
-    Text(Self.elapsed(from: since, to: date))
-      .spacesText(.captionStrong, color: Spaces.Color.onInverse)
+    Text(Self.format(clock.elapsed(at: date)))
+      .spacesText(.captionStrong, color: Spaces.Color.onInverse.opacity(isPaused ? 0.7 : 1))
       .monospacedDigit()
       .fixedSize()
   }
 
   /// "4:07", or "1:02:09" from an hour on.
-  static func elapsed(from start: Date, to end: Date) -> String {
-    let total = max(0, Int(end.timeIntervalSince(start)))
+  static func format(_ seconds: TimeInterval) -> String {
+    let total = max(0, Int(seconds))
     let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60)
     return hours > 0
       ? String(format: "%d:%02d:%02d", hours, minutes, seconds)

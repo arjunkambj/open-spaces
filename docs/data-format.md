@@ -421,7 +421,7 @@ Those keys are required. These are optional:
   one too, when only a part is missing: a piece that could not be turned into text, notes
   that could not be written, or audio that was lost in a crash.
 - `segments` is the transcript. `start` and `end` are seconds from the start of the
-  recording. `speaker` is `me` (your microphone) or one of the people on the computer's
+  recording, leaving out the time the recording was paused. `speaker` is `me` (your microphone) or one of the people on the computer's
   sound: `Speaker 1`, `Speaker 2` and so on for voices told apart that have no name yet, or
   a name. A name comes from you, from an agent, or from the AI notes when the talk makes it
   plain ("thanks, Priya"). `others` stands for everyone on the computer's sound when their
@@ -434,7 +434,8 @@ Those keys are required. These are optional:
 - `attendees` holds the names of the other people invited to the calendar event the meeting
   was recorded during (an email address when the calendar has no name). It is empty when
   there was no such event, and an empty list when left out.
-- `endedAt` is missing while the meeting is being recorded.
+- `endedAt` is missing while the meeting is being recorded. It is the time the recording was stopped, so
+  a meeting that was paused ends later than its start plus its transcript.
 - At the top level, only `id` and `startedAt` are required. A meeting with no `title` is
   shown as "Untitled meeting".
 - Inside, the lists are stricter. When `notes` is there it needs all four of its keys. A
@@ -487,7 +488,8 @@ removed.
 }
 ```
 
-- `offset` and `duration` are in seconds. `offset` counts from the start of the meeting.
+- `offset` and `duration` are in seconds. `offset` counts from the start of the meeting,
+  leaving out the time the recording was paused.
 - `state` is `pending` (not turned into text yet), `done` or `failed` (waiting for a retry).
 - `segments` holds what was heard in that piece, in the same shape as in `meeting.json`. A
   segment here keeps the speaker the app first gave it (`Speaker 1`); a new name lives in

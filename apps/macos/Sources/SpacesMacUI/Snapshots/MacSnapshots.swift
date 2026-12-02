@@ -104,7 +104,7 @@ public enum MacSnapshots {
       ("Pointer over it", PillState(look: .hint(keys: ["fn"]))),
       (
         "Pointer over it, password field in use",
-        PillState(look: .hint(keys: ["fn"]), meetingSince: nil, shortcutsPaused: true)
+        PillState(look: .hint(keys: ["fn"]), meeting: nil, shortcutsPaused: true)
       ),
       ("Push to talk", PillState(look: .recording(mode: .dictation, handsFree: false))),
       ("Hands-free", PillState(look: .recording(mode: .dictation, handsFree: true))),
@@ -115,12 +115,19 @@ public enum MacSnapshots {
         "A failure",
         PillState(look: .notice(SpacesError.network("timed out").localizedDescription, canFix: false))
       ),
-      ("Meeting, pill resting", PillState(look: .resting, meetingSince: meeting)),
+      ("Meeting, pill resting", PillState(look: .resting, meeting: .init(startedAt: meeting))),
       (
         "Meeting while dictating",
-        PillState(look: .recording(mode: .dictation, handsFree: false), meetingSince: meeting)
+        PillState(look: .recording(mode: .dictation, handsFree: false), meeting: .init(startedAt: meeting))
       ),
-      ("Meeting, pill hidden", PillState(look: .hidden, meetingSince: meeting)),
+      ("Meeting, pill hidden", PillState(look: .hidden, meeting: .init(startedAt: meeting))),
+      (
+        "Meeting paused",
+        PillState(
+          look: .resting,
+          meeting: .init(startedAt: meeting, pausedAt: meeting.addingTimeInterval(247))
+        )
+      ),
       ("Copied", PillState(look: .notice("Copied to the clipboard", canFix: false, isProblem: false))),
       (
         "A question",
@@ -146,9 +153,9 @@ public enum MacSnapshots {
       ),
       (
         "Hands-free in a long meeting",
-        PillState(look: .recording(mode: .dictation, handsFree: true), meetingSince: meeting)
+        PillState(look: .recording(mode: .dictation, handsFree: true), meeting: .init(startedAt: meeting))
       ),
-      ("Being dragged", PillState(look: .hint(keys: ["fn"]), meetingSince: nil, isGrabbed: true)),
+      ("Being dragged", PillState(look: .hint(keys: ["fn"]), meeting: nil, isGrabbed: true)),
     ]
     let now = meeting.addingTimeInterval(247)
     var cases = PillEdge.allCases.map { edge in
@@ -290,12 +297,15 @@ private struct PillCorners: View {
   let since: Date
 
   var body: some View {
-    let hint = PillState(look: .hint(keys: ["fn"]), meetingSince: nil, shortcutsPaused: true)
+    let hint = PillState(look: .hint(keys: ["fn"]), meeting: nil, shortcutsPaused: true)
     let failure = PillState(
       look: .notice(SpacesError.network("timed out").localizedDescription, canFix: false),
-      meetingSince: nil
+      meeting: nil
     )
-    let busy = PillState(look: .recording(mode: .dictation, handsFree: true), meetingSince: since)
+    let busy = PillState(
+      look: .recording(mode: .dictation, handsFree: true),
+      meeting: .init(startedAt: since)
+    )
     let size = CGSize(width: 500, height: 250)
     let spots: [(PillEdge, CGPoint, PillState)] = [
       (.bottom, CGPoint(x: 28, y: size.height), hint),
@@ -367,7 +377,7 @@ private struct Desktop: View {
 
 extension PillState {
   fileprivate init(look: Look) {
-    self.init(look: look, meetingSince: nil)
+    self.init(look: look, meeting: nil)
   }
 }
 

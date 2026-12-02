@@ -156,6 +156,7 @@ struct MeetingDetail: View {
           MeetingTranscriptTab(
             turns: turns,
             phase: phase,
+            isPaused: model.meetings.live?.meetingID == id && model.meetings.live?.isPaused == true,
             matches: matches,
             currentMatch: matches.isEmpty ? nil : matches[matchIndex],
             onRename: onRenameSpeaker
@@ -276,7 +277,9 @@ struct MeetingDetail: View {
   @ViewBuilder
   private func toolbar(_ meeting: Meeting, phase: MeetingPhase) -> some View {
     if phase == .live {
-      MeetingRecordingStamp(startedAt: meeting.startedAt)
+      let clock = model.meetings.live?.clock ?? MeetingEngine.Clock(startedAt: meeting.startedAt)
+      MeetingRecordingStamp(clock: clock)
+      MeetingPauseButton(isPaused: clock.pausedAt != nil)
       Button {
         isStopping = true
         Task { await model.meetings.stop() }

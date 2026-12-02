@@ -11,6 +11,8 @@ public struct MenuEntry: Equatable, Sendable {
   public enum Command: Equatable, Sendable {
     case openHub
     case toggleMeeting
+    /// Pause the meeting being recorded, or resume it.
+    case togglePauseMeeting
     case pasteLast
     /// Use this input device; `nil` is the Mac's own choice.
     case pickMicrophone(String?)
@@ -83,12 +85,22 @@ public enum MenuBarContent {
         .action(.toggleMeeting),
         shortcut: usable(settings.shortcut(for: .toggleMeeting))
       ),
+    ]
+    if let live = model.meetings.live {
+      entries.append(
+        MenuEntry(
+          live.isPaused ? "Resume Meeting Recording" : "Pause Meeting Recording",
+          .action(.togglePauseMeeting)
+        )
+      )
+    }
+    entries.append(
       MenuEntry(
         "Paste Last Transcript",
         .action(.pasteLast),
         shortcut: usable(settings.shortcut(for: .pasteLast))
-      ),
-    ]
+      )
+    )
     if let last = model.dictations.first(where: { !$0.failed && !$0.text.isEmpty }) {
       entries.append(MenuEntry(preview(of: last.text), .note))
     }
@@ -148,6 +160,7 @@ public enum MenuBarContent {
     case .openSettings: controls.open(.settings)
     case .checkForUpdates: model.host.checkForUpdates?()
     case .toggleMeeting: controls.toggleMeeting()
+    case .togglePauseMeeting: controls.togglePauseMeeting()
     case .pasteLast: controls.pasteLast()
     case .pickMicrophone(let id): model.update { $0.microphoneID = id }
     case .hidePill: controls.hidePill(for: .seconds(3600))

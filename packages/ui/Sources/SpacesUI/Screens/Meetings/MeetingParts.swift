@@ -98,24 +98,58 @@ enum MeetingActions {
   }
 }
 
-/// The red dot, the word "Recording" and a running clock.
+/// The red dot, the word "Recording" and a running clock. While paused: a pause sign, the
+/// word "Paused" and the clock standing still.
 struct MeetingRecordingStamp: View {
-  let startedAt: Date
+  let clock: MeetingEngine.Clock
 
   var body: some View {
+    let isPaused = clock.pausedAt != nil
     HStack(spacing: Spaces.Space.s) {
-      Circle()
-        .fill(Spaces.Color.recording)
-        .frame(width: MeetingsMetrics.recordingDot, height: MeetingsMetrics.recordingDot)
-        .accessibilityHidden(true)
-      Text("Recording").spacesText(.captionStrong)
-      TimelineView(.periodic(from: startedAt, by: 1)) { timeline in
-        Text(MeetingsLogic.clock(timeline.date.timeIntervalSince(startedAt)))
-          .monospacedDigit()
-          .spacesText(.caption)
+      if isPaused {
+        Image(systemName: "pause.fill")
+          .spacesText(.caption, color: Spaces.Color.textSecondary)
+          .imageScale(.small)
+          .frame(width: MeetingsMetrics.recordingDot, height: MeetingsMetrics.recordingDot)
+          .accessibilityHidden(true)
+      } else {
+        Circle()
+          .fill(Spaces.Color.recording)
+          .frame(width: MeetingsMetrics.recordingDot, height: MeetingsMetrics.recordingDot)
+          .accessibilityHidden(true)
+      }
+      Text(isPaused ? "Paused" : "Recording").spacesText(.captionStrong)
+      if let pausedAt = clock.pausedAt {
+        time(at: pausedAt)
+      } else {
+        TimelineView(.periodic(from: clock.startedAt, by: 1)) { timeline in time(at: timeline.date) }
       }
     }
     .accessibilityElement(children: .combine)
+  }
+
+  private func time(at date: Date) -> some View {
+    Text(MeetingsLogic.clock(clock.elapsed(at: date)))
+      .monospacedDigit()
+      .spacesText(.caption)
+  }
+}
+
+/// Pauses the meeting being recorded, or records again when it is paused.
+struct MeetingPauseButton: View {
+  let isPaused: Bool
+  @Environment(AppModel.self) private var model
+
+  var body: some View {
+    Button {
+      Task { await model.meetings.togglePause() }
+    } label: {
+      Label(isPaused ? "Resume" : "Pause", systemImage: isPaused ? "record.circle" : "pause.fill")
+    }
+    .buttonStyle(.spaces(.secondary))
+    .fixedSize()
+    .help(isPaused ? "Record again" : "Stop listening for now, without ending the meeting")
+    .accessibilityLabel(isPaused ? "Resume recording" : "Pause recording")
   }
 }
 

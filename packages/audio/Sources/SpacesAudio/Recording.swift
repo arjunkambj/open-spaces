@@ -16,7 +16,7 @@ final class Recording: CaptureSession, @unchecked Sendable {
   /// the newest are dropped, so a reader that has stopped reading cannot use up the memory.
   static let mostFramesWaiting = 4_000
 
-  private enum Phase { case recording, ending, ended }
+  private enum Phase { case recording, paused, resuming, ending, ended }
 
   private let levelContinuation: AsyncStream<Float>.Continuation
   private let chunkContinuation: AsyncStream<AudioChunk>.Continuation
@@ -28,8 +28,10 @@ final class Recording: CaptureSession, @unchecked Sendable {
     autoreleaseFrequency: .workItem
   )
   private var writers: [AudioTrack: TrackWriter] = [:]
-  private var sources: [any AudioSource] = []
+  private var sources: [AudioTrack: any AudioSource] = [:]
   private var phase = Phase.recording
+  /// When the current pause began, in `HostClock` seconds.
+  private var pausedAt: TimeInterval?
   private var waiters: [CheckedContinuation<Void, Never>] = []
   /// Meter values waiting for their turn.
   private var pendingLevels: [Float] = []
@@ -41,20 +43,13 @@ final class Recording: CaptureSession, @unchecked Sendable {
   /// - Throws: Whatever a source throws when it cannot start. Nothing is left running.
   static func start(_ request: CaptureRequest, sources: [AudioTrack: any AudioSource]) throws -> Recording {
     let recording = Recording(request: request, tracks: Set(sources.keys), origin: HostClock.now())
-    var running: [any AudioSource] = []
     do {
-      for track in AudioTrack.allCases {
-        guard let source = sources[track] else { continue }
-        // Listed before it starts, so a source that fails half-way is still stopped.
-        running.append(source)
-        try source.start(into: recording.sink(for: track))
-      }
+      try recording.startAll(sources)
     } catch {
-      for source in running { source.stop() }
       recording.queue.sync { recording.finalize(emitting: false) }
       throw error
     }
-    recording.queue.sync { recording.sources = running }
+    recording.queue.sync { recording.sources = sources }
     return recording
   }
 
@@ -91,7 +86,7 @@ final class Recording: CaptureSession, @unchecked Sendable {
 
   deinit {
     // Dropped without `stop()` or `cancel()`: treat it as a cancel.
-    for source in sources { source.stop() }
+    for source in sources.values { source.stop() }
     for writer in writers.values { writer.discard() }
     levelContinuation.finish()
     frameContinuation.finish()
@@ -102,6 +97,74 @@ final class Recording: CaptureSession, @unchecked Sendable {
   func stop() async { await end(emitting: true) }
 
   func cancel() async { await end(emitting: false) }
+
+  func pause() async {
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+      queue.async {
+        guard self.phase == .recording else { return done.resume() }
+        self.phase = .paused
+        // Each source hands over its last sound before `stop` returns. That sound is queued
+        // behind this block, so the files are finished after it.
+        for source in self.sources.values { source.stop() }
+        self.pausedAt = HostClock.now()
+        self.queue.async {
+          for writer in self.writers.values { writer.pause() }
+          self.pendingLevels = []
+          done.resume()
+        }
+      }
+    }
+  }
+
+  func resume() async throws {
+    let sources: [AudioTrack: any AudioSource]? = queue.sync {
+      guard phase == .paused, let pausedAt else { return nil }
+      phase = .resuming
+      let paused = max(0, HostClock.now() - pausedAt)
+      for writer in writers.values { writer.resume(after: paused) }
+      self.pausedAt = nil
+      return self.sources
+    }
+    guard let sources else { return }
+    // Starting audio hardware can take a few hundred milliseconds: off the caller's thread.
+    let started: Result<Void, any Error> = await withCheckedContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        continuation.resume(returning: Result { try self.startAll(sources) })
+      }
+    }
+    queue.sync {
+      guard phase == .resuming else {
+        // Stopped while starting again: the sources must not keep the microphone on.
+        for source in sources.values { source.stop() }
+        return
+      }
+      switch started {
+      case .success:
+        phase = .recording
+      case .failure:
+        // Still paused: the time from here on is left out again at the next resume.
+        phase = .paused
+        pausedAt = HostClock.now()
+      }
+    }
+    try started.get()
+  }
+
+  /// Starts every source, in track order. When one cannot start, those started are stopped again.
+  private func startAll(_ sources: [AudioTrack: any AudioSource]) throws {
+    var running: [any AudioSource] = []
+    do {
+      for track in AudioTrack.allCases {
+        guard let source = sources[track] else { continue }
+        // Listed before it starts, so a source that fails half-way is still stopped.
+        running.append(source)
+        try source.start(into: sink(for: track))
+      }
+    } catch {
+      for source in running { source.stop() }
+      throw error
+    }
+  }
 
   private func sink(for track: AudioTrack) -> SampleSink {
     SampleSink { [weak self, queue] samples, sampleRate, time in
@@ -139,14 +202,15 @@ final class Recording: CaptureSession, @unchecked Sendable {
           done.resume()
         case .ending:
           self.waiters.append(done)
-        case .recording:
+        case .recording, .paused, .resuming:
           self.phase = .ending
           self.waiters.append(done)
           let sources = self.sources
-          self.sources = []
+          self.sources = [:]
           // Each source hands over its last sound before `stop` returns. That
           // sound is queued behind this block, so finalising is queued after it.
-          for source in sources { source.stop() }
+          // Stopping a source that is already stopped (paused) does nothing.
+          for source in sources.values { source.stop() }
           self.queue.async { self.finalize(emitting: emitting) }
         }
       }

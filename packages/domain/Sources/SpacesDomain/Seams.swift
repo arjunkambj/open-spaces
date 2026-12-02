@@ -423,7 +423,15 @@ public protocol CaptureSession: Sendable {
   /// before trusting what was read as the whole recording, compare the number of samples
   /// with the `duration` of the file.
   var frames: AsyncStream<AudioFrames> { get }
-  /// Stops recording and flushes the remaining audio into `chunks`.
+  /// Stops taking in sound until `resume()`, and lets go of the microphone and system audio
+  /// meanwhile. The file being written is finished into `chunks` first. The paused time is
+  /// left out of the timeline: offsets after `resume()` carry on from where the pause began,
+  /// as if it never happened. Does nothing unless recording.
+  func pause() async
+  /// Takes in sound again after `pause()`. Does nothing unless paused. Throws `SpacesError`
+  /// when the microphone or system audio cannot be started again; the capture then stays paused.
+  func resume() async throws
+  /// Stops recording and flushes the remaining audio into `chunks`. Also works while paused.
   func stop() async
   /// Stops recording and deletes everything not yet emitted.
   func cancel() async

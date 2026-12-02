@@ -385,17 +385,18 @@ private struct MeetingLiveCard: View {
       VStack(alignment: .leading, spacing: Spaces.Space.m) {
         HStack(alignment: .center, spacing: Spaces.Space.m) {
           VStack(alignment: .leading, spacing: Spaces.Space.xs) {
-            MeetingRecordingStamp(startedAt: live.startedAt)
+            MeetingRecordingStamp(clock: live.clock)
             Text(title)
               .spacesText(.cardTitle)
               .lineLimit(2)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
-          if showsLevel { MeetingLevelMeter() }
+          if showsLevel, !live.isPaused { MeetingLevelMeter() }
+          MeetingPauseButton(isPaused: live.isPaused)
           stopButton
         }
         Hairline()
-        MeetingLiveLines(segments: live.segments)
+        MeetingLiveLines(segments: live.segments, isPaused: live.isPaused)
       }
       .padding(20)
     }
@@ -421,13 +422,14 @@ private struct MeetingLiveCard: View {
 /// The newest lines of a live transcript, kept at the bottom as more arrive.
 private struct MeetingLiveLines: View {
   let segments: [TranscriptSegment]
+  let isPaused: Bool
 
   var body: some View {
     let turns = MeetingsLogic.turns(segments).suffix(4)
     ScrollView {
       VStack(alignment: .leading, spacing: Spaces.Space.s) {
         if turns.isEmpty {
-          Text("Listening…").spacesText(.body, color: Spaces.Color.textSecondary)
+          Text(isPaused ? "Paused" : "Listening…").spacesText(.body, color: Spaces.Color.textSecondary)
         }
         ForEach(turns) { turn in
           let name = Text(turn.speaker.label)

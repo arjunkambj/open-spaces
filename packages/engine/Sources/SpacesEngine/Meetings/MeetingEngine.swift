@@ -17,12 +17,44 @@ public final class MeetingEngine {
     public var startedAt: Date
     /// Transcript so far, oldest first.
     public var segments: [TranscriptSegment]
+    /// How long has been recorded, which leaves the pauses out.
+    public var clock: Clock
 
-    public init(meetingID: Meeting.ID, title: String, startedAt: Date, segments: [TranscriptSegment] = []) {
+    public var isPaused: Bool { clock.pausedAt != nil }
+
+    public init(
+      meetingID: Meeting.ID,
+      title: String,
+      startedAt: Date,
+      segments: [TranscriptSegment] = [],
+      clock: Clock? = nil
+    ) {
       self.meetingID = meetingID
       self.title = title
       self.startedAt = startedAt
       self.segments = segments
+      self.clock = clock ?? Clock(startedAt: startedAt)
+    }
+  }
+
+  /// The running time of a recording: it stands still while the recording is paused.
+  public struct Clock: Equatable, Sendable {
+    public var startedAt: Date
+    /// When the recording was paused, while it is.
+    public var pausedAt: Date?
+    /// Seconds spent paused in the pauses that have ended.
+    public var pausedSeconds: TimeInterval
+
+    public init(startedAt: Date, pausedAt: Date? = nil, pausedSeconds: TimeInterval = 0) {
+      self.startedAt = startedAt
+      self.pausedAt = pausedAt
+      self.pausedSeconds = pausedSeconds
+    }
+
+    /// Seconds recorded by `date`, pauses left out.
+    public func elapsed(at date: Date) -> TimeInterval {
+      let end = pausedAt.map { min($0, date) } ?? date
+      return max(0, end.timeIntervalSince(startedAt) - pausedSeconds)
     }
   }
 
@@ -68,6 +100,8 @@ public final class MeetingEngine {
   @ObservationIgnored private let calendar: (any MeetingCalendar)?
   @ObservationIgnored private var recording: Recording?
   @ObservationIgnored private var isStarting = false
+  /// A pause or a resume on its way. `stop` waits for it, so it never races the capture.
+  @ObservationIgnored private var pausing: Task<Void, Never>?
   /// The meeting `start` is setting up, before `live` is set.
   @ObservationIgnored private var startingID: Meeting.ID?
   /// The meetings being recorded or processed. See `update`.
@@ -147,7 +181,11 @@ public final class MeetingEngine {
       for await chunk in session.chunks { await transcription.add(chunk) }
     }
     let levels = Task { [weak self] in
-      for await level in session.levels { self?.level = level }
+      for await level in session.levels {
+        guard let self else { break }
+        // A last value can trail in after a pause: the meter stays down while paused.
+        self.level = self.live?.isPaused == true ? 0 : level
+      }
       self?.level = 0
     }
     // The transcript on screen follows every change. Saving it is paced by `saver`, which
@@ -192,6 +230,7 @@ public final class MeetingEngine {
   public func stop() async {
     guard let recording else { return }
     self.recording = nil
+    await pausing?.value
     let id = recording.meetingID
 
     await recording.session.stop()
@@ -230,6 +269,49 @@ public final class MeetingEngine {
       return
     }
     Task { await self.finish(id, recording.transcription, directory: recording.directory) }
+  }
+
+  /// Pauses the recording: the microphone and system audio are let go, and nothing is
+  /// recorded until `resume`. The time paused is left out of the meeting's clock, its audio
+  /// and its transcript. Does nothing unless a meeting is being recorded and not paused.
+  public func pause() async {
+    guard let recording, let live, !live.isPaused, pausing == nil else { return }
+    self.live?.clock.pausedAt = Date()
+    level = 0
+    await run { await recording.session.pause() }
+  }
+
+  /// Records again after `pause`. When the microphone or system audio cannot be started
+  /// again, the meeting stays paused and the reason is put in `lastError`.
+  public func resume() async {
+    guard let recording, let pausedAt = live?.clock.pausedAt, pausing == nil else { return }
+    let id = recording.meetingID
+    await run { [weak self] in
+      do {
+        try await recording.session.resume()
+        guard let self, self.live?.meetingID == id else { return }
+        self.live?.clock.pausedSeconds += Date().timeIntervalSince(pausedAt)
+        self.live?.clock.pausedAt = nil
+      } catch {
+        self?.lastError = MeetingEngine.spacesError(error).localizedDescription
+      }
+    }
+  }
+
+  /// Whether a pause or a resume is still on its way. Another press meanwhile does nothing.
+  public var isChangingPause: Bool { pausing != nil }
+
+  /// Pauses the recording, or resumes it when it is paused.
+  public func togglePause() async {
+    if live?.isPaused == true { await resume() } else { await pause() }
+  }
+
+  /// Runs a pause or a resume as `pausing`, so `stop` can wait for it.
+  private func run(_ work: @escaping @MainActor () async -> Void) async {
+    let task = Task { await work() }
+    pausing = task
+    await task.value
+    pausing = nil
   }
 
   /// Starts a meeting when none is being recorded, stops it otherwise.

@@ -6,6 +6,8 @@ import SwiftUI
 struct MeetingTranscriptTab: View {
   let turns: [TranscriptTurn]
   let phase: MeetingPhase
+  /// The live recording is paused: nothing is being listened to.
+  var isPaused = false
   let matches: [TranscriptMatch]
   let currentMatch: TranscriptMatch?
   /// Asks for a new name for a speaker, from their name in the transcript. `nil` while the
@@ -26,7 +28,10 @@ struct MeetingTranscriptTab: View {
             onRename: turn.speaker == .me ? nil : onRename
           )
         }
-        if phase == .live {
+        if phase == .live, isPaused {
+          Text("Paused. Nothing is recorded until you resume.")
+            .spacesText(.caption, color: Spaces.Color.textSecondary)
+        } else if phase == .live {
           HStack(spacing: Spaces.Space.s) {
             ProcessingIndicator(tint: Spaces.Color.accent, height: 14)
             Text("Listening…").spacesText(.caption)
@@ -38,6 +43,10 @@ struct MeetingTranscriptTab: View {
 
   @ViewBuilder private var empty: some View {
     switch phase {
+    case .live where isPaused:
+      EmptyState("Paused", message: "Nothing is recorded until you resume.") {
+        SymbolTile("pause.fill")
+      }
     case .live:
       EmptyState(
         "Listening…",

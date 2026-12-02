@@ -55,6 +55,9 @@ final class MicrophoneSource: AudioSource, @unchecked Sendable {
       isRunning = false
       pendingRebuild?.cancel()
       pendingRebuild = nil
+      // A start after this one (a paused meeting resuming) begins afresh.
+      mustRebuild = false
+      failures = 0
       unwatchHardware()
       // The engine hands sound over a buffer at a time. Wait for the buffer
       // that holds this very moment, so the last word is not cut off.

@@ -24,22 +24,22 @@ struct PillState: Equatable, Sendable {
   }
 
   var look: Look
-  /// When the meeting being recorded started, or `nil` when none is.
-  var meetingSince: Date?
+  /// The clock of the meeting being recorded, or `nil` when none is.
+  var meeting: MeetingEngine.Clock?
   /// The shortcuts cannot be heard right now (a password field has the keyboard): the hint says so.
   var shortcutsPaused = false
   /// The pill is being dragged: it is drawn large enough to see under the pointer, and says nothing.
   var isGrabbed = false
 
   /// Nothing to draw and nothing to click.
-  var isEmpty: Bool { look == .hidden && meetingSince == nil }
+  var isEmpty: Bool { look == .hidden && meeting == nil }
 
   /// The pill can be picked up and dragged to another edge. A message cannot: it is gone
   /// in a moment, and its buttons must stay where they are.
   var canMove: Bool {
     switch look {
     case .notice, .question: false
-    case .hidden: meetingSince != nil
+    case .hidden: meeting != nil
     case .resting, .hint, .recording, .working: true
     }
   }
@@ -57,7 +57,7 @@ struct PillState: Equatable, Sendable {
     showsRecording: Bool,
     isWrappingUp: Bool,
     notice: MacControls.Notice?,
-    meetingSince: Date?,
+    meeting: MeetingEngine.Clock?,
     isEnabled: Bool,
     isHovered: Bool,
     hintKeys: [String],
@@ -88,7 +88,7 @@ struct PillState: Equatable, Sendable {
     }
     return PillState(
       look: look,
-      meetingSince: meetingSince,
+      meeting: meeting,
       shortcutsPaused: shortcutsPaused,
       isGrabbed: isGrabbed
     )
@@ -104,5 +104,7 @@ struct PillActions {
   /// "No" to a question on the pill.
   var dismissNotice: @MainActor () -> Void = {}
   var stopMeeting: @MainActor () -> Void = {}
+  /// Pauses the meeting recording, or resumes it.
+  var pauseMeeting: @MainActor () -> Void = {}
   var openMeeting: @MainActor () -> Void = {}
 }

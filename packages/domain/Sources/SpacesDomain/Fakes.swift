@@ -284,6 +284,7 @@ public final class FakeAudioCapture: AudioCapture, @unchecked Sendable {
     private var offset: TimeInterval = 0
     private var index = 0
     private var ended = false
+    private var paused = false
 
     init(request: CaptureRequest) {
       self.request = request
@@ -321,6 +322,17 @@ public final class FakeAudioCapture: AudioCapture, @unchecked Sendable {
       guard !end() else { return }
       levelContinuation.finish()
       chunkContinuation.finish()
+    }
+
+    /// Whether the session is paused right now.
+    public var isPaused: Bool { lock.withLock { paused } }
+
+    public func pause() async {
+      lock.withLock { if !ended { paused = true } }
+    }
+
+    public func resume() async throws {
+      lock.withLock { paused = false }
     }
 
     /// Marks the session ended. Returns whether it already was.
