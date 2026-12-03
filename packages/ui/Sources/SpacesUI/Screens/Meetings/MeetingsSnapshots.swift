@@ -46,13 +46,13 @@ enum MeetingsSnapshots {
           .background(Spaces.Color.panel)
       },
       SnapshotCase("meeting-transcript", model: { model() }) {
-        screen(sync, preset: MeetingsPreset(tab: .transcript))
+        screen(sync, preset: MeetingsPreset(showsTranscript: true))
       },
       SnapshotCase("meeting-rename-speaker", model: { model() }) {
-        screen(sync, preset: MeetingsPreset(tab: .transcript, renamesSpeaker: .unnamed(3)))
+        screen(sync, preset: MeetingsPreset(showsTranscript: true, renamesSpeaker: .unnamed(3)))
       },
       SnapshotCase("meeting-transcript-find", model: { model() }) {
-        screen(sync, preset: MeetingsPreset(tab: .transcript, find: "billing"))
+        screen(sync, preset: MeetingsPreset(showsTranscript: true, find: "billing"))
       },
       SnapshotCase("meeting-my-notes", model: { model() }) {
         screen(sync, preset: MeetingsPreset(tab: .myNotes))
@@ -69,11 +69,15 @@ enum MeetingsSnapshots {
       SnapshotCase("meeting-processing", model: { model(MeetingSamples.many) }) {
         screen(MeetingSamples.processingID)
       },
+      // Stopped while on My notes: the notes are being written and show up here when ready.
+      SnapshotCase("meeting-processing-my-notes", model: { model(MeetingSamples.many) }) {
+        screen(MeetingSamples.processingID, preset: MeetingsPreset(tab: .myNotes))
+      },
       SnapshotCase("meeting-failed", model: { model(MeetingSamples.many) }) {
         screen(MeetingSamples.failedID)
       },
       SnapshotCase("meeting-part-missing", model: { model(MeetingSamples.many) }) {
-        screen(MeetingSamples.partID, preset: MeetingsPreset(tab: .transcript))
+        screen(MeetingSamples.partID, preset: MeetingsPreset(showsTranscript: true))
       },
       // What was lost is gone for good: the notice has no button.
       SnapshotCase("meeting-part-lost", model: { model(MeetingSamples.many) }) {
@@ -83,9 +87,16 @@ enum MeetingsSnapshots {
         screen(MeetingSamples.noNotesID)
       },
       SnapshotCase("meeting-gone", model: { model() }) { screen(UUID()) },
-      SnapshotCase("meeting-live", model: { recording() }) { MeetingLiveSnapshot(tab: .transcript) },
+      // Opens on My notes, with the recording in the strip at the bottom.
+      SnapshotCase("meeting-live", model: { recording() }) { MeetingLiveSnapshot() },
+      SnapshotCase("meeting-live-transcript", model: { recording() }) {
+        MeetingLiveSnapshot(preset: MeetingsPreset(showsTranscript: true))
+      },
+      SnapshotCase("meeting-live-quiet", model: { recording(heard: false) }) {
+        MeetingLiveSnapshot(preset: MeetingsPreset(showsTranscript: true))
+      },
       SnapshotCase("meeting-live-notes", model: { recording(heard: false) }) {
-        MeetingLiveSnapshot(tab: .notes)
+        MeetingLiveSnapshot(preset: MeetingsPreset(tab: .notes))
       },
     ]
   }
@@ -154,12 +165,12 @@ enum MeetingsSnapshots {
 
 /// Opens the page of the meeting being recorded, whose ID is only known once it has started.
 private struct MeetingLiveSnapshot: View {
-  let tab: MeetingTab
+  var preset = MeetingsPreset()
   @Environment(AppModel.self) private var model
 
   var body: some View {
     if let id = model.meetings.live?.meetingID {
-      MeetingsScreen(selection: .constant(id), preset: MeetingsPreset(tab: tab))
+      MeetingsScreen(selection: .constant(id), preset: preset)
     }
   }
 }
@@ -269,12 +280,14 @@ private enum MeetingSamples {
           "Launch stays on the 14th.",
           "The billing migration is the main risk and happens the weekend before.",
           "Onboarding copy is due on Wednesday.",
+          "Follow up on the pricing page next week.",
         ],
         decisions: ["Keep the launch date.", "Leave the old checkout on for one more week."],
         actionItems: [
           ActionItem(text: "Check in with Sam about the billing migration", owner: "Alex"),
           ActionItem(text: "Send onboarding copy to design", owner: "Jordan", done: true),
           ActionItem(text: "Share the notes with the team"),
+          ActionItem(text: "Ask Priya for the new screenshots"),
         ]
       ),
       userNotes:

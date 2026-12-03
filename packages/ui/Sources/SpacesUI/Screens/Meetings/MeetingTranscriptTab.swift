@@ -2,7 +2,103 @@ import SpacesDomain
 import SpacesEngine
 import SwiftUI
 
-/// The Transcript tab: who said what, in order, with the text being looked for marked.
+/// The transcript at the side of a meeting's page: a header with a close button, the find
+/// field, and who said what. It keeps its own scroll, the text being looked for and the match
+/// in view; while the meeting is recorded, it follows the newest words.
+struct MeetingTranscriptPanel: View {
+  let segments: [TranscriptSegment]
+  let phase: MeetingPhase
+  /// Text already in the find field when the panel opens.
+  let initialFind: String
+  /// Asks for a new name for a speaker. `nil` while no speaker can be renamed.
+  let onRename: ((Speaker) -> Void)?
+  let onCopy: () -> Void
+  let onClose: () -> Void
+
+  @State private var find: String
+  /// The text the matches are shown for: `find`, a moment after the typing stops.
+  @State private var sought: String
+  @State private var findIndex = 0
+  @State private var index = MeetingTranscriptIndex()
+
+  init(
+    segments: [TranscriptSegment],
+    phase: MeetingPhase,
+    initialFind: String = "",
+    onRename: ((Speaker) -> Void)?,
+    onCopy: @escaping () -> Void,
+    onClose: @escaping () -> Void
+  ) {
+    self.segments = segments
+    self.phase = phase
+    self.initialFind = initialFind
+    self.onRename = onRename
+    self.onCopy = onCopy
+    self.onClose = onClose
+    _find = State(initialValue: initialFind)
+    _sought = State(initialValue: initialFind)
+  }
+
+  var body: some View {
+    let turns = index.turns(of: segments)
+    let matches = index.matches(of: sought, in: segments)
+    let matchIndex = min(findIndex, max(matches.count - 1, 0))
+    let currentMatch = matches.isEmpty ? nil : matches[matchIndex]
+    VStack(spacing: 0) {
+      HStack(spacing: Spaces.Space.s) {
+        Text("Transcript")
+          .spacesText(.bodyStrong)
+          .accessibilityAddTraits(.isHeader)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        IconButton("doc.on.doc", label: "Copy transcript", size: .small, action: onCopy)
+          .disabled(turns.isEmpty)
+        IconButton("xmark", label: "Close transcript", size: .small, action: onClose)
+      }
+      .padding(.horizontal, Spaces.Space.l)
+      .padding(.vertical, Spaces.Space.m)
+      if !turns.isEmpty {
+        let isSearching = !sought.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        MeetingFindBar(text: $find, isSearching: isSearching, count: matches.count, index: matchIndex) {
+          findIndex = MeetingsLogic.step(matchIndex, by: $0, count: matches.count)
+        }
+        .padding(.horizontal, Spaces.Space.l)
+        .padding(.bottom, Spaces.Space.m)
+      }
+      Hairline()
+      ScrollViewReader { proxy in
+        ScrollView {
+          MeetingTranscriptTab(
+            turns: turns,
+            phase: phase,
+            matches: matches,
+            currentMatch: currentMatch,
+            onRename: onRename
+          )
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(Spaces.Space.l)
+        }
+        .onChange(of: currentMatch, initial: true) { _, match in
+          guard let match else { return }
+          withAnimation(Spaces.Motion.smooth) { proxy.scrollTo(match.turn, anchor: .center) }
+        }
+        .onChange(of: segments.count, initial: true) {
+          // While recording, keep the newest words in view unless the user is looking for something.
+          guard phase == .live, matches.isEmpty, let last = turns.last else { return }
+          withAnimation(Spaces.Motion.smooth) { proxy.scrollTo(last.id, anchor: .bottom) }
+        }
+      }
+    }
+    .background(Spaces.Color.window)
+    .task(id: find) {
+      // The first letter is looked for at once; after that, a pause in the typing is waited for.
+      if !sought.isEmpty, !find.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+      if !Task.isCancelled { sought = find }
+    }
+    .onChange(of: sought) { findIndex = 0 }
+  }
+}
+
+/// Who said what, in order, with the text being looked for marked.
 struct MeetingTranscriptTab: View {
   let turns: [TranscriptTurn]
   let phase: MeetingPhase
@@ -138,8 +234,8 @@ private struct MeetingTurnRow: View {
   }
 }
 
-/// The find field under the transcript, with the place among the matches and the buttons
-/// to move between them. It stays put while the transcript scrolls.
+/// The find field of the transcript, with the place among the matches and the buttons to
+/// move between them. It stays put while the transcript scrolls.
 struct MeetingFindBar: View {
   @Binding var text: String
   /// Whether the matches are those of some text. False while there is none, when no count shows.
@@ -149,26 +245,22 @@ struct MeetingFindBar: View {
   let index: Int
   /// Moves forward (`1`) or back (`-1`).
   let onStep: (Int) -> Void
-  let onCopy: () -> Void
 
   var body: some View {
-    MeetingBottomBar {
-      HStack(spacing: Spaces.Space.xs) {
-        SpacesTextField(text: $text, placeholder: "Find in transcript")
-          .onSubmit { onStep(1) }
-        if isSearching {
-          Text(count == 0 ? "No matches" : "\(index + 1) of \(count)")
-            .monospacedDigit()
-            .spacesText(.caption)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, Spaces.Space.xs)
-          IconButton("chevron.up", label: "Previous match") { onStep(-1) }
-            .disabled(count < 2)
-          IconButton("chevron.down", label: "Next match") { onStep(1) }
-            .disabled(count < 2)
-        }
-        IconButton("doc.on.doc", label: "Copy transcript", action: onCopy)
+    HStack(spacing: Spaces.Space.xs) {
+      SpacesTextField(text: $text, placeholder: "Find in transcript")
+        .onSubmit { onStep(1) }
+      if isSearching {
+        Text(count == 0 ? "No matches" : "\(index + 1) of \(count)")
+          .monospacedDigit()
+          .spacesText(.caption)
+          .lineLimit(1)
+          .fixedSize()
+          .padding(.horizontal, Spaces.Space.xs)
+        IconButton("chevron.up", label: "Previous match", size: .small) { onStep(-1) }
+          .disabled(count < 2)
+        IconButton("chevron.down", label: "Next match", size: .small) { onStep(1) }
+          .disabled(count < 2)
       }
     }
   }
@@ -179,6 +271,8 @@ struct MeetingFindBar: View {
 /// The user's own notes: a plain text box that saves by itself a moment after typing stops.
 struct MeetingMyNotesTab: View {
   let meeting: Meeting
+  /// Whether the meeting is being recorded, when the box invites notes taken during the call.
+  let isLive: Bool
 
   @Environment(AppModel.self) private var model
   @State private var draft: String
@@ -186,8 +280,9 @@ struct MeetingMyNotesTab: View {
   @State private var saved: String
   @State private var showsSaved = false
 
-  init(meeting: Meeting) {
+  init(meeting: Meeting, isLive: Bool) {
     self.meeting = meeting
+    self.isLive = isLive
     _draft = State(initialValue: meeting.userNotes)
     _saved = State(initialValue: meeting.userNotes)
   }
@@ -196,7 +291,9 @@ struct MeetingMyNotesTab: View {
     VStack(alignment: .leading, spacing: Spaces.Space.s) {
       SpacesTextEditor(
         text: $draft,
-        placeholder: "Write anything you want to keep from this meeting.",
+        placeholder: isLive
+          ? "Type as much or as little as you like. Spaces keeps listening."
+          : "Write anything you want to keep from this meeting.",
         height: MeetingsMetrics.editorHeight
       )
       HStack(spacing: Spaces.Space.s) {
