@@ -157,7 +157,7 @@ export const privacy = {
       items: [
         "Your audio, and the text made from it. That is OpenAI or a server of your own, unless you pick a Grok, Gemini or Claude model: then that work goes to xAI, Google or Anthropic.",
         "Your name, your dictionary words and the name of the app you are typing into, to get spelling and style right.",
-        "In command mode, the text you selected. For meeting notes and questions, that meeting's title, transcript and notes.",
+        "In command mode, the text you selected. For meeting notes and questions, that meeting's title, transcript and notes, including the notes you typed.",
       ],
     },
     {

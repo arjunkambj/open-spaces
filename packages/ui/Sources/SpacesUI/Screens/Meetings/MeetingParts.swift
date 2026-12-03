@@ -25,12 +25,18 @@ enum MeetingsMetrics {
   /// The least height of a checklist row.
   static let checklistRow: CGFloat = 48
   static let editorHeight: CGFloat = 400
+  /// The transcript panel at the side of a meeting's page.
+  static let transcriptPanel: CGFloat = 360
 }
 
 /// What a snapshot can set up front, because it cannot click: the open tab, an open dialog,
 /// text already typed. The app always uses the defaults.
 struct MeetingsPreset {
-  var tab: MeetingTab = .notes
+  /// The tab a meeting's page opens on. `nil` picks as the app does: My notes while the meeting
+  /// is being recorded, Notes otherwise.
+  var tab: MeetingTab?
+  /// Opens the transcript panel at the side of a meeting's page.
+  var showsTranscript = false
   /// Text in the search field of the list.
   var query = ""
   /// Text in the find field of the transcript.
@@ -47,12 +53,11 @@ struct MeetingsPreset {
 }
 
 enum MeetingTab: String, CaseIterable, Hashable {
-  case notes, transcript, myNotes
+  case notes, myNotes
 
   var title: String {
     switch self {
     case .notes: "Notes"
-    case .transcript: "Transcript"
     case .myNotes: "My notes"
     }
   }
@@ -118,6 +123,69 @@ struct MeetingRecordingStamp: View {
       }
     }
     .accessibilityElement(children: .combine)
+  }
+}
+
+/// The strip pinned to the bottom of the page of the meeting being recorded: how long it has
+/// run, how loud it is, the last words heard, and the buttons to see the transcript and stop.
+struct MeetingLiveBar: View {
+  let startedAt: Date
+  /// The newest line of the transcript, if any.
+  let lastWords: String?
+  let showsTranscript: Bool
+  /// True once Stop was pressed, until the recording has stopped.
+  let isStopping: Bool
+  let onToggleTranscript: () -> Void
+  let onStop: () -> Void
+
+  var body: some View {
+    MeetingBottomBar {
+      HStack(spacing: Spaces.Space.m) {
+        HStack(spacing: Spaces.Space.s) {
+          Circle()
+            .fill(Spaces.Color.recording)
+            .frame(width: MeetingsMetrics.recordingDot, height: MeetingsMetrics.recordingDot)
+          TimelineView(.periodic(from: startedAt, by: 1)) { timeline in
+            Text(MeetingsLogic.clock(timeline.date.timeIntervalSince(startedAt)))
+              .monospacedDigit()
+              .spacesText(.captionStrong)
+          }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Recording")
+        MeetingLevelMeter()
+          .fixedSize()
+          .accessibilityHidden(true)
+        Group {
+          if let lastWords {
+            // The newest words are at the end, so the start is cut; the quote marks stay.
+            HStack(spacing: 0) {
+              Text("“")
+              Text(lastWords).truncationMode(.head)
+              Text("”")
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Last words heard: \(lastWords)")
+          } else {
+            Text("Listening…")
+          }
+        }
+        .spacesText(.caption, color: Spaces.Color.textTertiary)
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        Button(showsTranscript ? "Hide transcript" : "Show transcript", action: onToggleTranscript)
+          .buttonStyle(.spaces(.ghost, size: .small))
+          .fixedSize()
+        Button(action: onStop) {
+          Label("Stop", systemImage: "stop.fill")
+        }
+        .buttonStyle(.spaces(.primary, size: .small))
+        .fixedSize()
+        .disabled(isStopping)
+        .accessibilityLabel("Stop recording")
+      }
+    }
   }
 }
 

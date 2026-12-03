@@ -47,6 +47,7 @@ public enum SnapshotRegistry {
   @MainActor public static var all: [SnapshotCase] {
     DesignSnapshots.cases + HomeSnapshots.cases + TasksSnapshots.cases + TasksBoardSnapshots.cases
       + DictionarySnapshots.cases + SnippetsSnapshots.cases
-      + StyleSnapshots.cases + MeetingsSnapshots.cases + SettingsSnapshots.cases + OnboardingSnapshots.cases
+      + StyleSnapshots.cases + MeetingsSnapshots.cases + MeetingLiveControlSnapshots.cases
+      + SettingsSnapshots.cases + OnboardingSnapshots.cases
   }
 }

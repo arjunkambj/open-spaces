@@ -3,8 +3,9 @@ import SpacesEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One meeting: its title, tags and status, then its notes, transcript and the user's own notes.
-/// Also the page of the meeting being recorded, which shows the transcript as it grows.
+/// One meeting: its title, tags and status, then its notes and the user's own notes, with the
+/// transcript in a panel at the side. Also the page of the meeting being recorded, which opens
+/// on the user's own notes and shows the recording in a strip along the bottom.
 struct MeetingDetail: View {
   let id: Meeting.ID
   let questions: MeetingQuestions
@@ -15,11 +16,18 @@ struct MeetingDetail: View {
   @Environment(AppModel.self) private var model
 
   @State private var tab: MeetingTab
-  @State private var find: String
-  /// The text the matches are shown for: `find`, a moment after the typing stops.
-  @State private var sought: String
-  @State private var findIndex = 0
-  @State private var index = MeetingTranscriptIndex()
+  /// Set once a tab is chosen, by the preset or on opening, so a later change of phase
+  /// does not pick it again.
+  @State private var hasPickedTab: Bool
+  @State private var showsTranscript: Bool
+  /// Set while notes are being written that this page saw start, so it can show them when
+  /// they are ready.
+  @State private var awaitsNotes = false
+  /// The notes there were when writing started, so a failed rewrite that leaves them is not
+  /// taken for new ones.
+  @State private var notesBefore: MeetingNotes?
+  /// New notes were written while the user was on this page and has not looked at them yet.
+  @State private var notesAreReady = false
   @State private var deleting: Meeting?
   @State private var deletingItem: ActionItem?
   @State private var isConfirmingRewrite = false
@@ -44,9 +52,9 @@ struct MeetingDetail: View {
     self.questions = questions
     self.preset = preset
     self.onClose = onClose
-    _tab = State(initialValue: preset.tab)
-    _find = State(initialValue: preset.find)
-    _sought = State(initialValue: preset.find)
+    _tab = State(initialValue: preset.tab ?? .notes)
+    _hasPickedTab = State(initialValue: preset.tab != nil)
+    _showsTranscript = State(initialValue: preset.showsTranscript)
   }
 
   var body: some View {
@@ -117,68 +125,92 @@ struct MeetingDetail: View {
       liveID: model.meetings.live?.meetingID,
       processing: model.meetings.processing
     )
-    let turns = index.turns(of: meeting.segments)
-    let matches = tab == .transcript ? index.matches(of: sought, in: meeting.segments) : []
-    let matchIndex = min(findIndex, max(matches.count - 1, 0))
     let thread = questions.thread(for: id)
     let canAsk = phase != .live && phase != .processing && hasSomethingToAskAbout(meeting)
     // While the transcript is being written, the engine would write over a new name.
     let canRename = phase != .live && phase != .processing
     let onRenameSpeaker: ((Speaker) -> Void)? = canRename ? { startRenaming($0) } : nil
 
-    return VStack(spacing: 0) {
-      Page(title: "") {
-        toolbar(meeting, phase: phase)
-      } content: {
-        header(meeting, phase: phase)
-        if let problem = MeetingsLogic.problem(of: meeting, phase: phase) {
-          Banner(problem.isSevere ? .error : .warning, title: problem.title, message: problem.message) {
-            if let remedy = problem.remedy {
-              Button(problem.actionTitle) { MeetingActions.fix(remedy, id, in: model) }
-                .buttonStyle(.spaces(.tertiary, size: .small))
+    return HStack(spacing: 0) {
+      VStack(spacing: 0) {
+        Page(title: "") {
+          toolbar(meeting, phase: phase)
+        } content: {
+          header(meeting, phase: phase)
+          if let problem = MeetingsLogic.problem(of: meeting, phase: phase) {
+            Banner(problem.isSevere ? .error : .warning, title: problem.title, message: problem.message) {
+              if let remedy = problem.remedy {
+                Button(problem.actionTitle) { MeetingActions.fix(remedy, id, in: model) }
+                  .buttonStyle(.spaces(.tertiary, size: .small))
+              }
             }
           }
-        }
-        Tabs(selection: $tab, options: MeetingTab.allCases) {
-          $0.title
-        }
-        switch tab {
-        case .notes:
-          MeetingNotesTab(
-            meeting: meeting,
-            phase: phase,
-            thread: thread,
-            edit: edit,
-            onDeleteItem: { deletingItem = $0 },
-            onAskAgain: { entry in
-              Task { await questions.askAgain(entry, about: id, with: model.meetings) }
+          Tabs(selection: $tab, options: MeetingTab.allCases) {
+            $0.title
+          }
+          switch tab {
+          case .notes:
+            MeetingNotesTab(
+              meeting: meeting,
+              phase: phase,
+              thread: thread,
+              edit: edit,
+              onDeleteItem: { deletingItem = $0 },
+              onAskAgain: { entry in
+                Task { await questions.askAgain(entry, about: id, with: model.meetings) }
+              }
+            )
+          case .myNotes:
+            if phase == .processing {
+              MeetingProgressNote(
+                title: "Writing your notes…",
+                message: "Spaces is writing them from the transcript and what you typed here."
+              )
+            } else if notesAreReady {
+              Banner(.success, title: "Your notes are ready") {
+                Button("Show notes") { withAnimation(Spaces.Motion.smooth) { tab = .notes } }
+                  .buttonStyle(.spaces(.tertiary, size: .small))
+              }
             }
-          )
-        case .transcript:
-          MeetingTranscriptTab(
-            turns: turns,
-            phase: phase,
-            matches: matches,
-            currentMatch: matches.isEmpty ? nil : matches[matchIndex],
-            onRename: onRenameSpeaker
-          )
-        case .myNotes:
-          MeetingMyNotesTab(meeting: meeting)
+            MeetingMyNotesTab(meeting: meeting, isLive: phase == .live)
+          }
+        }
+        .onBack(onClose)
+        if phase == .live {
+          MeetingLiveBar(
+            startedAt: meeting.startedAt,
+            lastWords: meeting.segments.last?.text,
+            showsTranscript: showsTranscript,
+            isStopping: isStopping,
+            onToggleTranscript: toggleTranscript
+          ) {
+            isStopping = true
+            Task { await model.meetings.stop() }
+          }
+        } else if tab == .notes, canAsk {
+          MeetingAskBar(showsSuggestions: thread.isEmpty, isWaiting: questions.isWaiting(for: id)) {
+            question in
+            Task { await questions.ask(question, about: id, with: model.meetings) }
+          }
         }
       }
-      .onBack(onClose)
-      if tab == .notes, canAsk {
-        MeetingAskBar(showsSuggestions: thread.isEmpty, isWaiting: questions.isWaiting(for: id)) { question in
-          Task { await questions.ask(question, about: id, with: model.meetings) }
+      if showsTranscript {
+        MeetingTranscriptPanel(
+          segments: meeting.segments,
+          phase: phase,
+          initialFind: preset.find,
+          onRename: onRenameSpeaker,
+          onCopy: { copyTranscript(meeting) },
+          onClose: toggleTranscript
+        )
+        .frame(width: MeetingsMetrics.transcriptPanel)
+        .overlay(alignment: .leading) {
+          Rectangle()
+            .fill(Spaces.Color.border)
+            .frame(width: Spaces.Stroke.hairline)
+            .accessibilityHidden(true)
         }
-      } else if tab == .transcript, !turns.isEmpty {
-        let isSearching = !sought.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        MeetingFindBar(text: $find, isSearching: isSearching, count: matches.count, index: matchIndex) {
-          offset in
-          findIndex = MeetingsLogic.step(matchIndex, by: offset, count: matches.count)
-        } onCopy: {
-          copyTranscript(meeting)
-        }
+        .transition(.move(edge: .trailing).combined(with: .opacity))
       }
     }
     .toast($toast)
@@ -218,30 +250,41 @@ struct MeetingDetail: View {
     ) { result in
       if case .failure(let error) = result { model.errorMessage = error.localizedDescription }
     }
-    .task(id: find) {
-      // The first letter is looked for at once; after that, a pause in the typing is waited for.
-      if !sought.isEmpty, !find.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
-      if !Task.isCancelled { sought = find }
+    .onChange(of: phase, initial: true) { _, phase in
+      // Notes that start being written here are announced when they are ready, never by moving
+      // away from the user's own notes while they type. A failure ends the wait.
+      if phase == .processing {
+        notesBefore = meeting.notes
+        awaitsNotes = true
+        notesAreReady = false
+      } else if phase != .ready {
+        awaitsNotes = false
+      }
     }
-    .onChange(of: sought) { findIndex = 0 }
-    .onChange(of: matches.isEmpty ? nil : matches[matchIndex]) { _, match in
-      guard let match else { return }
-      withAnimation(Spaces.Motion.smooth) { proxy.scrollTo(match.turn, anchor: .center) }
+    .onChange(of: phase == .ready && meeting.notes != nil && meeting.notes != notesBefore) { _, isWritten in
+      guard isWritten, awaitsNotes else { return }
+      awaitsNotes = false
+      notesAreReady = true
     }
-    .onChange(of: meeting.segments.count) {
-      // While recording, keep the newest words in view unless the user is looking for something.
-      guard phase == .live, tab == .transcript, matches.isEmpty, let last = turns.last else { return }
-      withAnimation(Spaces.Motion.smooth) { proxy.scrollTo(last.id, anchor: .bottom) }
+    .onChange(of: tab) { _, tab in
+      if tab == .notes { notesAreReady = false }
     }
     .onChange(of: thread) { _, thread in
       guard let last = thread.last else { return }
       withAnimation(Spaces.Motion.smooth) { proxy.scrollTo(last.id, anchor: .bottom) }
     }
     .onAppear {
+      // A meeting being recorded opens on the user's own notes, to type in during the call.
+      if !hasPickedTab, phase == .live { tab = .myNotes }
+      hasPickedTab = true
       if preset.confirmsDelete { deleting = meeting }
       if let speaker = preset.renamesSpeaker { startRenaming(speaker) }
       if preset.sharesLink { isSharingLink = true }
     }
+  }
+
+  private func toggleTranscript() {
+    withAnimation(Spaces.Motion.smooth) { showsTranscript.toggle() }
   }
 
   private func hasSomethingToAskAbout(_ meeting: Meeting) -> Bool {
@@ -281,18 +324,11 @@ struct MeetingDetail: View {
 
   @ViewBuilder
   private func toolbar(_ meeting: Meeting, phase: MeetingPhase) -> some View {
-    if phase == .live {
-      MeetingRecordingStamp(startedAt: meeting.startedAt)
-      Button {
-        isStopping = true
-        Task { await model.meetings.stop() }
-      } label: {
-        Label("Stop", systemImage: "stop.fill")
+    // While recording, the strip at the bottom has the transcript and Stop buttons.
+    if phase != .live {
+      IconButton("text.quote", label: showsTranscript ? "Hide transcript" : "Show transcript") {
+        toggleTranscript()
       }
-      .buttonStyle(.spaces(.primary))
-      .disabled(isStopping)
-      .accessibilityLabel("Stop recording")
-    } else {
       IconButton("doc.on.doc", label: "Copy the notes and transcript") { copyMarkdown(meeting) }
       // Sends the notes and transcript as text, to an app or a person. A web page is "Share" below.
       ShareLink(item: MeetingMarkdownShare(meeting: meeting), preview: SharePreview(meeting.title)) {
