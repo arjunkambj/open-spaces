@@ -95,7 +95,7 @@
   }
 
   :focus-visible {
-    @apply outline-violet-hot rounded-sm outline-2 outline-offset-2;
+    @apply outline-text rounded-sm outline-2 outline-offset-2;
   }
 
   ::selection {
