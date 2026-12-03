@@ -398,14 +398,23 @@ extension Toolbox {
         SpokenLanguage.all.first { $0.code == code }.map { "\($0.name) (\(code))" } ?? code
       } ?? "detected automatically"
     let server = settings.apiBaseURL == nil ? "OpenAI" : "a custom server"
+    // A tool on this Mac sends the text to its own company, on the person's plan.
+    func company(_ model: String) -> String {
+      LocalAgent(model: model).map { "\($0.company), through \($0.name) on this Mac" }
+        ?? AIProvider(model: model).company
+    }
+    let textCompany = company(settings.textModel)
+    let notesCompany = company(settings.meetingTextModel)
     let data: JSONObject = [
       "user_name": .string(settings.userName),
       "language": settings.language.map(JSONValue.string) ?? "auto",
       "transcription_model": .string(settings.transcriptionModel),
       "text_model": .string(settings.textModel),
+      "notes_model": .string(settings.meetingTextModel),
       "server": .string(settings.apiBaseURL == nil ? "openai" : "custom"),
       "transcription_company": .string(settings.transcriptionProvider.company),
-      "text_company": .string(settings.textProvider.company),
+      "text_company": .string(textCompany),
+      "notes_company": .string(notesCompany),
       "smart_formatting": .bool(settings.smartFormatting),
       "history_retention": .string(settings.historyRetention.rawValue),
       "meetings": [
@@ -420,9 +429,11 @@ extension Toolbox {
       ("Language", language),
       ("Transcription model", settings.transcriptionModel),
       ("Text model", settings.textModel),
+      ("Meeting notes model", settings.notesModel ?? "same as the text model"),
       ("Server", server),
       ("Speech goes to", settings.transcriptionProvider.company),
-      ("Text goes to", settings.textProvider.company),
+      ("Text goes to", textCompany),
+      ("Meeting notes go to", notesCompany),
       ("Smart formatting", settings.smartFormatting ? "on" : "off"),
       ("Keep history", settings.historyRetention.label),
       ("Meeting notes", settings.meetings.autoSummarize ? "written automatically" : "off"),

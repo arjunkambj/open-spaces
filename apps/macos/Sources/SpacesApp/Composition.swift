@@ -61,12 +61,16 @@ enum Composition {
           xAI: xAI.liveTranscriber,
           gemini: gemini.liveTranscriber
         ),
-        // Claude models go to Anthropic, Grok to xAI, Gemini to Google, the rest to the OpenAI server.
+        // Claude models go to Anthropic, Grok to xAI, Gemini to Google, the rest to the OpenAI
+        // server. Codex and Claude Code run on this Mac, on the person's own plan.
         languageModel: ModelRouter(
           openAI: openAI.languageModel,
           anthropic: anthropic.languageModel,
           xAI: xAI.languageModel,
-          gemini: gemini.languageModel
+          gemini: gemini.languageModel,
+          agents: LocalAgentModel(
+            folder: FileManager.default.temporaryDirectory.appendingPathComponent("Spaces-agents")
+          )
         ),
         target: target,
         permissions: MacPermissions(),

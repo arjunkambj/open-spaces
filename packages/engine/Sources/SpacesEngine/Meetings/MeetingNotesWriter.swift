@@ -37,7 +37,7 @@ struct MeetingNotesWriter: Sendable {
 
   /// Throws `SpacesError`. The meeting must have a transcript.
   func write(for meeting: Meeting, settings: Settings) async throws -> Draft {
-    let model = settings.textModel
+    let model = settings.meetingTextModel
     let who = MeetingNotesWriter.speakers(settings, meeting)
     let typed = String(meeting.userNotes.trimmingCharacters(in: .whitespacesAndNewlines).prefix(typedLimit))
     let parts = MeetingNotesWriter.parts(of: meeting.transcriptText, limit: characterLimit)
@@ -136,7 +136,7 @@ struct MeetingNotesWriter: Sendable {
 
   /// Answers `question` from the meeting alone. Throws `SpacesError`.
   func answer(_ question: String, about meeting: Meeting, settings: Settings) async throws -> String {
-    let model = settings.textModel
+    let model = settings.meetingTextModel
     let who = MeetingNotesWriter.speakers(settings, meeting)
     var material: [String] = ["Meeting: \(meeting.title)"]
     if let notes = meeting.notes {

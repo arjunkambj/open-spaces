@@ -30,23 +30,27 @@ extension Client {
 }
 
 /// Sends each prompt to the company whose model it names: Claude to Anthropic, Grok to xAI,
-/// Gemini to Google, any other to the OpenAI server the settings name.
+/// Gemini to Google, any other to the OpenAI server the settings name. A tool on this Mac
+/// (`codex`, `claude-code`, see `LocalAgent`) goes to `agents`.
 public struct ModelRouter: LanguageModel {
   private let openAI: any LanguageModel
   private let anthropic: any LanguageModel
   private let xAI: any LanguageModel
   private let gemini: any LanguageModel
+  private let agents: any LanguageModel
 
   public init(
     openAI: any LanguageModel,
     anthropic: any LanguageModel,
     xAI: any LanguageModel,
-    gemini: any LanguageModel
+    gemini: any LanguageModel,
+    agents: any LanguageModel
   ) {
     self.openAI = openAI
     self.anthropic = anthropic
     self.xAI = xAI
     self.gemini = gemini
+    self.agents = agents
   }
 
   public func complete(_ request: CompletionRequest) async throws -> String {
@@ -58,7 +62,8 @@ public struct ModelRouter: LanguageModel {
   }
 
   private func route(_ model: String) -> any LanguageModel {
-    switch AIProvider(model: model) {
+    if LocalAgent(model: model) != nil { return agents }
+    return switch AIProvider(model: model) {
     case .openAI: openAI
     case .anthropic: anthropic
     case .xAI: xAI

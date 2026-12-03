@@ -143,7 +143,13 @@ The examples below were written by the app itself, from made-up data.
 - `transcriptionModel` and `textModel` name the models. The name says which company is asked:
   `grok-…` goes to xAI (`api.x.ai`), `gemini-…` to Google (`generativelanguage.googleapis.com`)
   and `claude-…` to Anthropic (text only), each with that company's own key. Any other name
-  goes to OpenAI, or to the server in `apiBaseURL`.
+  goes to OpenAI, or to the server in `apiBaseURL`. A `textModel` of `codex` or
+  `claude-code` runs that AI tool on the Mac instead (Codex or Claude Code), on your own plan
+  with no key. A model of that tool can follow a slash: `claude-code/haiku`.
+- `notesModel` (left out unless you pick one) is the model for meeting notes and questions
+  about a meeting, named the same way as `textModel`. When it is left out, `textModel` does
+  that work too. With it, dictation can stay on a fast API model while meetings use a tool on
+  the Mac.
 - `muteWhileDictating` (Mac only, on unless you turn it off): the Mac's sound output is muted
   while a dictation is recorded, and comes back when it ends. Sound you had muted yourself
   stays muted.

@@ -552,7 +552,7 @@ public final class AppModel {
 /// is an error (`SpacesError.invalidServerAddress`), and never a reason to send audio to
 /// OpenAI instead. Settings that cannot be read send nothing either. A request for a Claude,
 /// Grok or Gemini model goes to that company, not to that server, so the address does not hold
-/// it up.
+/// it up, and neither does one for a tool on this Mac (`LocalAgent`).
 struct AddressChecked: Transcriber, LanguageModel {
   let library: any Library
   let transcriber: any Transcriber
@@ -568,7 +568,7 @@ struct AddressChecked: Transcriber, LanguageModel {
 
   func complete(_ request: CompletionRequest) async throws -> String {
     let settings = try await library.settings()
-    if AIProvider(model: request.model).server == nil { _ = try settings.apiServer() }
+    if AddressChecked.usesServer(request.model) { _ = try settings.apiServer() }
     return try await languageModel.complete(request)
   }
 
@@ -580,8 +580,13 @@ struct AddressChecked: Transcriber, LanguageModel {
 
   func prepare(for model: String) async {
     guard let settings = try? await library.settings() else { return }
-    if AIProvider(model: model).server == nil, (try? settings.apiServer()) == nil { return }
+    if AddressChecked.usesServer(model), (try? settings.apiServer()) == nil { return }
     await languageModel.prepare(for: model)
+  }
+
+  /// Whether a text model is asked at the server the settings name.
+  private static func usesServer(_ model: String) -> Bool {
+    LocalAgent(model: model) == nil && AIProvider(model: model).server == nil
   }
 }
 

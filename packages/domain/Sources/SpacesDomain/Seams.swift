@@ -564,6 +564,9 @@ public enum SpacesError: Error, Sendable, Equatable, LocalizedError {
   /// A request to another company's own API (Anthropic, xAI, Google), for one of its models,
   /// failed with this error. Worded for that company.
   indirect case provider(AIProvider, SpacesError)
+  /// A tool on this Mac that does the text work (see `LocalAgent`) could not be run, or did
+  /// not answer. The text says why, as the end of a sentence.
+  case localAgent(LocalAgent, String)
   /// The user's cloud storage (`CloudStore`) could not be used. The text says why, plainly.
   case cloud(String)
 
@@ -587,6 +590,7 @@ public enum SpacesError: Error, Sendable, Equatable, LocalizedError {
     case .replyTooLong: "The reply was far longer than expected, so it was not typed. Try the command again."
     case .invalidInput(let detail): detail
     case .provider(let provider, let error): SpacesError.message(error, from: provider)
+    case .localAgent(let agent, let detail): "\(agent.name) could not do the text work: \(detail)"
     case .cloud(let detail): detail
     }
   }

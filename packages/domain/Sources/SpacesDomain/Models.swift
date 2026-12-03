@@ -16,8 +16,13 @@ public struct Settings: Codable, Sendable, Equatable {
   public var transcriptionModel: String
   /// Model used for clean-up, command mode and meeting notes. A Claude, Grok or Gemini model is
   /// asked at Anthropic, xAI or Google with that company's key; any other at the OpenAI server.
-  /// See `AIProvider`.
+  /// See `AIProvider`. A tool on this Mac (`codex`, `claude-code`, see `LocalAgent`) is
+  /// run instead, on the person's own plan, with no key.
   public var textModel: String
+  /// Model used for meeting notes and questions about a meeting, named the same way as
+  /// `textModel`, or `nil` to use `textModel`. Lets dictation stay on a fast API model while
+  /// meetings use a slower one, such as a tool on this Mac. See `meetingTextModel`.
+  public var notesModel: String?
   /// ISO 639-1 code of the spoken language, or `nil` to auto-detect.
   public var language: String?
   /// Base URL of an OpenAI-compatible server, or `nil` for `https://api.openai.com/v1`.
@@ -57,6 +62,7 @@ public struct Settings: Codable, Sendable, Equatable {
     onboardedAt: Date? = nil,
     transcriptionModel: String = Settings.defaultTranscriptionModel,
     textModel: String = Settings.defaultTextModel,
+    notesModel: String? = nil,
     language: String? = nil,
     apiBaseURL: String? = nil,
     smartFormatting: Bool = true,
@@ -77,6 +83,7 @@ public struct Settings: Codable, Sendable, Equatable {
     self.onboardedAt = onboardedAt
     self.transcriptionModel = transcriptionModel
     self.textModel = textModel
+    self.notesModel = notesModel
     self.language = language
     self.apiBaseURL = apiBaseURL
     self.smartFormatting = smartFormatting
@@ -109,6 +116,7 @@ public struct Settings: Codable, Sendable, Equatable {
     "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
     "grok-4.3", "grok-4.20-0309-non-reasoning", "grok-4.7",
     "gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-carbon",
+    "claude-code/haiku", "claude-code/sonnet", "codex",
   ]
 
   /// The company the transcription model belongs to. Anthropic turns no speech into text, so a
@@ -118,11 +126,24 @@ public struct Settings: Codable, Sendable, Equatable {
     return provider.transcribes ? provider : .openAI
   }
 
-  /// The company the text model belongs to.
-  public var textProvider: AIProvider { AIProvider(model: textModel) }
+  /// The model that writes meeting notes and answers questions about a meeting.
+  public var meetingTextModel: String { notesModel ?? textModel }
+
+  /// The company whose API the text model is asked at, or `nil` when a tool on this Mac does
+  /// the text work and no key is needed for it.
+  public var textProvider: AIProvider? { Settings.apiProvider(textModel) }
+
+  /// The company whose API the meeting notes model is asked at, or `nil` for a tool on this Mac.
+  public var notesProvider: AIProvider? { Settings.apiProvider(meetingTextModel) }
 
   /// The companies whose keys the chosen models need.
-  public var providersInUse: Set<AIProvider> { [transcriptionProvider, textProvider] }
+  public var providersInUse: Set<AIProvider> {
+    Set([transcriptionProvider] + [textProvider, notesProvider].compactMap { $0 })
+  }
+
+  private static func apiProvider(_ model: String) -> AIProvider? {
+    LocalAgent(model: model) == nil ? AIProvider(model: model) : nil
+  }
 
   public static let defaultStyles: [AppCategory: WritingStyle] = [
     .personalMessages: .casual,
@@ -150,7 +171,8 @@ public struct Settings: Codable, Sendable, Equatable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case userName, onboardedAt, transcriptionModel, textModel, language, apiBaseURL, smartFormatting, styles
+    case userName, onboardedAt, transcriptionModel, textModel, notesModel, language, apiBaseURL
+    case smartFormatting, styles
     case shortcuts
     case microphoneID, playSounds, muteWhileDictating, showPill, launchAtLogin, keepDictationAudio
     case historyRetention, meetings
@@ -166,6 +188,7 @@ public struct Settings: Codable, Sendable, Equatable {
     transcriptionModel =
       try c.decodeIfPresent(String.self, forKey: .transcriptionModel) ?? d.transcriptionModel
     textModel = try c.decodeIfPresent(String.self, forKey: .textModel) ?? d.textModel
+    notesModel = try c.decodeIfPresent(String.self, forKey: .notesModel)
     language = try c.decodeIfPresent(String.self, forKey: .language)
     apiBaseURL = try c.decodeIfPresent(String.self, forKey: .apiBaseURL)
     smartFormatting = try c.decodeIfPresent(Bool.self, forKey: .smartFormatting) ?? d.smartFormatting
@@ -199,6 +222,7 @@ public struct Settings: Codable, Sendable, Equatable {
     try c.encodeIfPresent(onboardedAt, forKey: .onboardedAt)
     try c.encode(transcriptionModel, forKey: .transcriptionModel)
     try c.encode(textModel, forKey: .textModel)
+    try c.encodeIfPresent(notesModel, forKey: .notesModel)
     try c.encodeIfPresent(language, forKey: .language)
     try c.encodeIfPresent(apiBaseURL, forKey: .apiBaseURL)
     try c.encode(smartFormatting, forKey: .smartFormatting)
