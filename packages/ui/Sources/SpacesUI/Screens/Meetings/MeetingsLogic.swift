@@ -268,6 +268,60 @@ enum MeetingsLogic {
     text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
   }
 
+  // MARK: Your own lines in the notes
+
+  /// The lines of the notes the user typed, each as its words, for `isOwn(_:among:)`.
+  /// Headings and empty lines are left out.
+  static func ownLines(in userNotes: String) -> [[String]] {
+    userNotes.split(whereSeparator: \.isNewline)
+      .filter { !isHeading($0.trimmingCharacters(in: .whitespaces)) }
+      .map { comparable(String($0)) }
+      .filter { !$0.isEmpty }
+  }
+
+  /// Whether `line` from the AI notes is one the user typed: the same words, ignoring case,
+  /// spacing, a list marker or checkbox in front and punctuation at the ends of words. A line
+  /// that holds a whole typed line of three words or more counts too, as the model sometimes
+  /// adds a name or a date to it.
+  static func isOwn(_ line: String, among own: [[String]]) -> Bool {
+    let words = comparable(line)
+    guard !words.isEmpty else { return false }
+    return own.contains { typed in
+      typed == words
+        || (typed.count >= 3 && typed.count < words.count
+          && (0...(words.count - typed.count)).contains { words[$0..<$0 + typed.count].elementsEqual(typed) })
+    }
+  }
+
+  /// The words of a line, lower case, without a list marker or checkbox in front, emphasis
+  /// marks, or punctuation at the end of each word.
+  private static func comparable(_ line: String) -> [String] {
+    let edges = CharacterSet(charactersIn: "*_`\"'“”‘’()").union(.whitespaces)
+    let trailing = CharacterSet.punctuationCharacters
+    var words = line.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+    while let first = words.first, isListMarker(first) { words.removeFirst() }
+    return words.map { word in
+      var word = word.trimmingCharacters(in: edges)
+      while let last = word.unicodeScalars.last, trailing.contains(last) { word.unicodeScalars.removeLast() }
+      return word.trimmingCharacters(in: edges)
+    }
+    .filter { !$0.isEmpty }
+  }
+
+  /// A Markdown heading: one to six "#" and a space, as in "## Launch". "#launch" is a line.
+  private static func isHeading(_ line: String) -> Bool {
+    let marks = line.prefix { $0 == "#" }.count
+    return (1...6).contains(marks) && line.dropFirst(marks).first?.isWhitespace != false
+  }
+
+  /// A Markdown list marker or checkbox, or one piece of one: "-", "*", "•", "1.", "2)", "[ ]", "[x]".
+  private static func isListMarker(_ word: String) -> Bool {
+    if ["-", "*", "+", "•", "–", "—", ">", "[", "]", "[]", "[x]"].contains(word) { return true }
+    guard let last = word.last, last == "." || last == ")" else { return false }
+    let number = word.dropLast()
+    return !number.isEmpty && number.allSatisfy(\.isASCII) && number.allSatisfy(\.isNumber)
+  }
+
   // MARK: Tags
 
   /// The tags in what the user typed: split at commas, lower case, no "#", no doubles.

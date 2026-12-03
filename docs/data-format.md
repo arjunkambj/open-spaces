@@ -430,7 +430,8 @@ Those keys are required. These are optional:
 - To rename a speaker, change `speaker` on every one of their segments, and `owner` on every
   action item that names them. Never use `me` or `others` as a name.
 - `notes` holds the AI notes. It is missing until they have been written.
-- `userNotes` is your own free-form Markdown.
+- `userNotes` is your own free-form Markdown. When the AI notes are written, the model is
+  asked to keep each of its lines word for word as a key point, decision or action item.
 - `attendees` holds the names of the other people invited to the calendar event the meeting
   was recorded during (an email address when the calendar has no name). It is empty when
   there was no such event, and an empty list when left out.
