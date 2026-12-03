@@ -418,12 +418,18 @@ public final class AppModel {
       }
     }
     try await library.deleteMeeting(id)
-    if pageLeft { errorMessage = Self.sharedPageLeft }
+    if pageLeft {
+      // Only a sync with that bucket can take the page down later.
+      errorMessage = settings.cloud == nil ? Self.sharedPageLeftDisconnected : Self.sharedPageLeft
+    }
   }
 
   static let sharedPageLeft =
     "The meeting is deleted, but its shared page could not be taken down yet. Spaces will remove "
     + "it the next time it syncs."
+  static let sharedPageLeftDisconnected =
+    "The meeting is deleted, but its shared page is still up, because no storage is connected. "
+    + "Connect the same storage in Settings → Cloud and Spaces will remove it."
 
   /// The link of a shared meeting's page, or `nil` when it is not shared or no server is connected.
   public func shareLink(for meeting: Meeting) -> URL? {
