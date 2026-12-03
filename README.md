@@ -96,7 +96,7 @@ Out of the box, Spaces asks for the model `gpt-live-transcribe` to turn speech i
 
 **What leaves your device.** Your audio and the text made from it. To get spelling and style right, a few more things go along: your name, your dictionary words, and the name of the app you are typing into. Command mode also sends the text you selected. Meeting notes and questions send that meeting's title, transcript and notes. All of it goes only to OpenAI, or to the server you chose instead. If you picked a Grok or Gemini model, that work (audio, text or both) goes to xAI or Google instead. If you picked a Claude model, the text work (not your audio) goes to Anthropic.
 
-If you turn on the optional copy in your own storage (see [Use it on more than one Mac](#use-it-on-more-than-one-mac)), your dictionary, snippets, tasks and finished meetings also go to the storage you connected. Never your audio, keys or settings.
+If you turn on the optional copy in your own storage (see [Use it on more than one Mac](#use-it-on-more-than-one-mac)), your dictionary, snippets, tasks and finished meetings also go to the storage you connected. Never your audio, keys or settings. If you also connect your own Cloudflare server, the Mac talks to it too, and a meeting you share has its notes (never the transcript or audio) saved in your bucket as a web page.
 
 The Mac app makes one other kind of request: about once a day it asks GitHub whether there is a newer version (see [Updates](#updates)). That request carries the app's name and version, and none of your data.
 
@@ -119,6 +119,8 @@ In Settings, under OpenAI, you can type the address of another server that works
 Spaces can keep a copy of your dictionary, snippets, tasks and finished meetings in online storage that you own, such as a Cloudflare R2 bucket. Every Mac connected to the same bucket shares one library. It is off by default. There is still no Spaces server and no account. You can lock the copy with a passphrase, so the storage company can't read it. Your audio, keys, settings and dictation history are never copied.
 
 Turn it on in Settings, under Cloud. [docs/cloud.md](docs/cloud.md) has the steps.
+
+With a Cloudflare R2 bucket, you can also put a small server on your own Cloudflare account. It lets you share a meeting's notes as a web page and lets AI tools read your meetings while your Mac is off. It is optional, and it is your server, not ours. See "Your own Cloudflare server" in [docs/cloud.md](docs/cloud.md).
 
 ## What you need
 
@@ -228,6 +230,7 @@ See [docs/data-format.md](docs/data-format.md) for what each file holds. If you 
 ```
 apps/macos        the macOS app
 apps/web          the website, whisper.0xhoney.com
+apps/cloud        the optional server you deploy to your own Cloudflare account (TypeScript)
 packages/domain   the shared types and the contracts between parts
 packages/store    saving to files
 packages/ai       talking to OpenAI

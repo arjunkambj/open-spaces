@@ -360,6 +360,56 @@ public final class AppModel {
     cloudSchedule.syncNow()
   }
 
+  /// The user's own Spaces server (see `CloudSettings.serverURL`), or `nil` when none is
+  /// connected or its address cannot be used.
+  public var cloudServer: URL? {
+    (try? settings.cloud?.server()) ?? nil
+  }
+
+  /// Connects the user's own Spaces server at `address`, which must answer to `token` and read
+  /// the connected bucket. Throws `SpacesError.cloud` with a plain message when it does not;
+  /// nothing is saved then.
+  public func connectServer(_ address: String, token: String) async throws {
+    try await cloud.connectServer(address, token: token)
+    await refresh([.settings])
+  }
+
+  /// Forgets the user's own server and its password. Shared pages keep working until they are
+  /// stopped. Throws `SpacesError` when it could not be forgotten.
+  public func disconnectServer() async throws {
+    try await cloud.disconnectServer()
+    await refresh([.settings])
+  }
+
+  /// The password of the user's own server, to build the address AI tools use. `nil` when no
+  /// server is connected or its password is not saved on this Mac. Show it only when asked.
+  public func serverToken() async -> String? {
+    guard let host = cloudServer?.host?.lowercased() else { return nil }
+    return (try? await secrets.apiKey(for: host)) ?? nil
+  }
+
+  /// Publishes the notes of a finished meeting on the user's own server, or writes its page
+  /// again, and returns the link. Throws `SpacesError.cloud` when no server is connected or the
+  /// storage cannot be reached.
+  @discardableResult
+  public func shareMeeting(_ id: Meeting.ID) async throws -> URL {
+    let link = try await cloud.share(id)
+    await refresh([.meetings])
+    return link
+  }
+
+  /// Takes a meeting's page down, so its link stops working.
+  public func stopSharingMeeting(_ id: Meeting.ID) async throws {
+    try await cloud.stopSharing(id)
+    await refresh([.meetings])
+  }
+
+  /// The link of a shared meeting's page, or `nil` when it is not shared or no server is connected.
+  public func shareLink(for meeting: Meeting) -> URL? {
+    guard let token = meeting.share?.token, let server = cloudServer else { return nil }
+    return server.appendingPathComponent("s").appendingPathComponent(token)
+  }
+
   /// Marks onboarding as finished.
   public func finishOnboarding(userName: String) {
     update { settings in

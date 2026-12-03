@@ -179,7 +179,11 @@ The examples below were written by the app itself, from made-up data.
 - `passphrase` holds the passphrase that locks the cloud copy, if you set one. It is saved
   under that name, next to the hosts. It is never sent anywhere.
 - The secret access key for a connected storage bucket is saved here too, under the host of
-  the storage address (for example `<account-id>.r2.cloudflarestorage.com`). It is sent only to that host.
+  the storage address (for example `<account-id>.r2.cloudflarestorage.com`, or `localhost:9000` when
+  the address names a port). It is sent only to that host.
+- The password of your own Spaces server (see [cloud.md](cloud.md)) is saved here too, under the
+  host of the server's address (for example `spaces-cloud.example.workers.dev`). It is 64 hex
+  digits, and it is sent only to that host.
 - If you copy, zip or share the data folder, leave this file out.
 - Tools must not read, copy or change this file. The `spaces` tool never opens it.
 
@@ -207,9 +211,13 @@ you are not connected. It holds no secrets: the secret access key and the passph
 }
 ```
 
-- `endpoint` is the storage address. It must start with `https://` (`http://` is allowed only for `localhost`).
+- `endpoint` is the storage address, with nothing after the host name (and port). It must start with `https://` (`http://` is allowed only for `localhost`).
 - `locked` is `true` when the copy in the bucket is locked with a passphrase.
 - `region` is `auto` for Cloudflare R2.
+- `serverURL` is the address of your own Spaces server, such as
+  `https://spaces-cloud.example.workers.dev`. It is left out when no server is connected. It must
+  start with `https://`, with nothing after the host name. The server's password is not here: it is
+  in `api-key.json`.
 
 ### dictionary.json
 
@@ -467,6 +475,11 @@ Those keys are required. These are optional:
   action item that names them. Never use `me` or `others` as a name.
 - `notes` holds the AI notes. It is missing until they have been written.
 - `userNotes` is your own free-form Markdown.
+- `share` is there only while the meeting is shared (see "Your own Cloudflare server" in
+  [cloud.md](cloud.md)): `{"sharedAt": "2026-11-16T16:00:00Z", "token": "<32 characters>"}`. The
+  token is the secret part of the link, `<server>/s/<token>`. It is also the name of the
+  page in the bucket, `shared/<token>.json`. `sharedAt` is when the page was last written. It is
+  copied to other Macs like the rest of the file.
 - `attendees` holds the names of the other people invited to the calendar event the meeting
   was recorded during (an email address when the calendar has no name). It is empty when
   there was no such event, and an empty list when left out.
@@ -682,15 +695,30 @@ dictionary.json
 snippets.json
 tasks.json
 meetings/<ID>/meeting.json
+shared/<token>.json          a shared meeting's notes (only with your own Spaces server, see below)
 ```
 
-The four data files hold the same content as on the Mac. `shared/` is kept for a later feature.
-Anything else in the bucket is ignored.
+The four data files hold the same content as on the Mac. Anything else in the bucket is ignored.
+
+**Shared pages.** When you share a meeting, its notes are written to `shared/<token>.json`. The
+token is the 32-character secret from the meeting's `share` key. This file is always plain JSON,
+even in a locked bucket, because you chose to share it and the server has no passphrase. It holds
+the notes only: never the transcript or the audio.
+
+```json
+{"actionItems":[{"done":false,"owner":"Sam","text":"Send the plan"}],"decisions":[],"endedAt":"2026-11-16T15:31:00Z","format":1,"keyPoints":[],"sharedAt":"2026-11-16T16:00:00Z","startedAt":"2026-11-16T15:00:00Z","summary":"The launch is on track.","title":"Weekly product sync","userNotes":"Follow up next week."}
+```
+
+- `format` is `1`.
+- `endedAt` and an action item's `owner` are left out when there are none.
+- Keys are sorted, like the other files.
+- Stopping the share deletes the file. Each copy round also deletes files in `shared/` that no
+  meeting names, once they are more than an hour old.
 
 `spaces.json` is always plain, even when the rest is locked:
 
 ```json
-{"format":1,"library":"6F1C2D3E-0A4B-4C5D-8E9F-1A2B3C4D5E6F","lock":{"salt":"<base64>","check":"<base64>"}}
+{"format":1,"library":"6F1C2D3E-0A4B-4C5D-8E9F-1A2B3C4D5E6F","lock":{"salt":"<base64>","check":"<base64>"},"version":1}
 ```
 
 - `format` is `1`.
@@ -698,11 +726,16 @@ Anything else in the bucket is ignored.
   file is gone, sync stops (see [cloud.md](cloud.md)).
 - `lock` is left out when the bucket is not locked. `salt` is the random value used to make the key
   from the passphrase, and `check` lets a Mac tell whether a passphrase is right.
+- `version` is the version of the library's data. A Mac whose Spaces knows a lower version than
+  the bucket's stops syncing and asks to be updated; one that knows a higher version raises it
+  before it copies anything. It goes up whenever a copied file gains a field or a value.
 
 **Locked files.** In a locked bucket, every file except `spaces.json` is stored as the four bytes
 `SPL1`, then an AES-GCM sealed box: a 12-byte nonce, the locked data, and a 16-byte tag. The key
 comes from the passphrase with PBKDF2-SHA256 (600,000 rounds) and the salt in `spaces.json`. The
-nonce is the lock's one-time number. The tag lets the reader tell if the file was changed.
+nonce is the lock's one-time number. The file's own name in the bucket (such as
+`meetings/<ID>/meeting.json`) is sealed in as extra data, and `check` uses `spaces.json`. The tag
+lets the reader tell if the file was changed, or moved to another name.
 
 ## Rules for tools that change these files
 

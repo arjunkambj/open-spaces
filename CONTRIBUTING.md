@@ -66,7 +66,7 @@ Use `scripts/swiftw` in place of `swift` to build and run. It makes the build wo
 
 ## Rules that never bend
 
-- **The device is always the main copy.** The user can turn on a copy in storage they own (an S3-compatible bucket). It is off by default. We run no server, and there is no analytics and no sign-up. The only network calls go to the AI server the user set, to Anthropic, xAI or Google when the user picks one of their models, and to the storage address the user set when they connected one.
+- **The device is always the main copy.** The user can turn on a copy in storage they own (an S3-compatible bucket). It is off by default. We run no server, and there is no analytics and no sign-up. The only network calls go to the AI server the user set, to Anthropic, xAI or Google when the user picks one of their models, to the storage address the user set when they connected one, and to the user's own Spaces server when they connected one.
 - **API keys live only in their own private file** (`api-key.json`, mode 0600). Never in any other file, a log or an error message. A saved key belongs to one server and is never sent to another.
 - **Nothing starts listening behind the user's back.** A link that would start or stop a recording is followed only with a ticket from our own tool or keyboard, or after the user says yes.
 - **Original work only.** Do not copy code, images, icons, sounds, names or wording from any other product.
@@ -97,6 +97,7 @@ packages/engine   the dictation and meeting logic
 packages/ui       shared colours, fonts and screens
 packages/agent    the `spaces` tool and the MCP server
 apps/macos        the macOS app
+apps/cloud        the optional Cloudflare Worker the user deploys to their own account
 ```
 
 A few things to know:

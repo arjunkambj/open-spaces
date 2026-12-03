@@ -42,6 +42,8 @@ struct MeetingsPreset {
   var questions: MeetingQuestions?
   /// Opens the dialog that renames this speaker of the open meeting.
   var renamesSpeaker: Speaker?
+  /// Opens the dialog that shares the open meeting's notes as a web page.
+  var sharesLink = false
 }
 
 enum MeetingTab: String, CaseIterable, Hashable {

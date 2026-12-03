@@ -267,6 +267,39 @@ public actor InMemoryCloudStore: CloudStore {
   public func sync() async throws -> CloudSyncReport {
     CloudSyncReport()
   }
+
+  public func connectServer(_ address: String, token: String) async throws {
+    let url = try CloudSettings.serverAddress(address)
+    guard var cloud = try await library.settings().cloud else {
+      throw SpacesError.cloud("Connect your storage first.")
+    }
+    cloud.serverURL = url.absoluteString
+    let saved = cloud
+    try await secrets.setAPIKey(token, host: url.host!.lowercased())
+    try await library.updateSettings { $0.cloud = saved }
+  }
+
+  public func disconnectServer() async throws {
+    if let host = try? await library.settings().cloud?.server()?.host {
+      try await secrets.setAPIKey(nil, host: host.lowercased())
+    }
+    try await library.updateSettings { $0.cloud?.serverURL = nil }
+  }
+
+  public func share(_ meeting: Meeting.ID) async throws -> URL {
+    guard let server = try await library.settings().cloud?.server() else {
+      throw SpacesError.cloud("Connect your own server in Settings to share meetings.")
+    }
+    let shared = try await library.updateMeeting(meeting) { meeting in
+      meeting.share = MeetingShare(token: meeting.share?.token ?? MeetingShare.newToken(), sharedAt: Date())
+    }
+    guard let token = shared?.share?.token else { throw SpacesError.notFound("The meeting") }
+    return server.appendingPathComponent("s").appendingPathComponent(token)
+  }
+
+  public func stopSharing(_ meeting: Meeting.ID) async throws {
+    try await library.updateMeeting(meeting) { $0.share = nil }
+  }
 }
 
 /// Answers every transcription with `reply`.

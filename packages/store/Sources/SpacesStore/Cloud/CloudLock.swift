@@ -7,7 +7,8 @@ import SpacesDomain
 /// company holds only bytes it cannot read.
 ///
 /// A locked file is the four ASCII bytes `SPL1`, then an AES-GCM sealed box: a 12-byte nonce,
-/// the locked bytes and a 16-byte tag. The key is PBKDF2-HMAC-SHA256 of the passphrase with the
+/// the locked bytes and a 16-byte tag. The file's key in the bucket (UTF-8) is sealed in as
+/// authenticated data, so a locked file copied to another key does not unlock there. The key is PBKDF2-HMAC-SHA256 of the passphrase with the
 /// bucket's salt, 600,000 rounds, 32 bytes. Making the key takes a good fraction of a second,
 /// so keep a `CloudLock` instead of making it again.
 struct CloudLock: Sendable {
@@ -49,25 +50,30 @@ struct CloudLock: Sendable {
     SymmetricKey(size: SymmetricKeySize(bitCount: saltLength * 8)).withUnsafeBytes { Data($0) }
   }
 
-  /// `data`, locked.
-  func lock(_ data: Data) throws -> Data {
-    guard let combined = try? AES.GCM.seal(data, using: key).combined else {
+  /// `data`, locked for the bucket key `name`.
+  func lock(_ data: Data, for name: String) throws -> Data {
+    guard let combined = try? AES.GCM.seal(data, using: key, authenticating: Data(name.utf8)).combined else {
       throw SpacesError.cloud("A file could not be locked with your passphrase.")
     }
     return CloudLock.magic + combined
   }
 
-  /// The bytes inside a locked file. `nil` when the file is not locked with this key, or was
-  /// changed after it was locked.
-  func unlock(_ data: Data) -> Data? {
+  /// The bytes inside a file locked for the bucket key `name`. `nil` when the file is not
+  /// locked with this key, was changed after it was locked, or was locked for another name.
+  func unlock(_ data: Data, for name: String) -> Data? {
     guard data.count > CloudLock.magic.count, data.prefix(CloudLock.magic.count) == CloudLock.magic,
       let box = try? AES.GCM.SealedBox(combined: data.dropFirst(CloudLock.magic.count))
     else { return nil }
-    return try? AES.GCM.open(box, using: key)
+    return try? AES.GCM.open(box, using: key, authenticating: Data(name.utf8))
+  }
+
+  /// `checkText` locked, for the manifest.
+  func check() throws -> Data {
+    try lock(CloudLock.checkText, for: BucketManifest.key)
   }
 
   /// Whether `check` (from the manifest) was locked with this key.
   func opens(check: Data) -> Bool {
-    unlock(check) == CloudLock.checkText
+    unlock(check, for: BucketManifest.key) == CloudLock.checkText
   }
 }

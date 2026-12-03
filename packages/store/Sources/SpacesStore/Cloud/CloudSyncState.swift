@@ -89,6 +89,16 @@ enum SyncPath: Hashable, Comparable {
   /// The only top-level files that are copied.
   static let topLevel: [SyncPath] = [.words, .snippets, .tasks]
 
+  /// What the file holds, for a message.
+  var label: String {
+    switch self {
+    case .words: "Your dictionary"
+    case .snippets: "Your snippets"
+    case .tasks: "Your daily tasks"
+    case .meeting(let id): "The meeting \(id.uuidString)"
+    }
+  }
+
   /// The key in the bucket, which is also the path inside the data folder.
   var key: String {
     switch self {
@@ -118,7 +128,7 @@ enum SyncPath: Hashable, Comparable {
 }
 
 /// `spaces.json`, the label at the top of the bucket. Always plain JSON, never locked:
-/// `{"format":1,"library":"<UUID>","lock":{"salt":"<base64>","check":"<base64>"}}`.
+/// `{"format":1,"library":"<UUID>","lock":{"salt":"<base64>","check":"<base64>"},"version":1}`.
 struct BucketManifest: Codable, Equatable {
   struct Lock: Codable, Equatable {
     /// The salt the key is made with.
@@ -129,15 +139,26 @@ struct BucketManifest: Codable, Equatable {
 
   static let key = "spaces.json"
   static let currentFormat = 1
+  /// The version of the copied files' content that this app reads and writes.
+  ///
+  /// Bump it whenever a copied model (`DictionaryWord`, `Snippet`, `TaskList` and `DailyTask`,
+  /// `Meeting` and everything it holds) gains a field or an enum case. A Mac reads every file into
+  /// its own types and writes them back, so an older app would drop what it does not know, and
+  /// copy that loss to every Mac. The bucket says the newest version that wrote it; an older app
+  /// stops copying until it is updated.
+  static let libraryVersion = 1
 
   var format: Int
   var library: UUID
   var lock: Lock?
+  /// `libraryVersion` of the newest app that copied into this bucket. Missing means 0.
+  var version: Int?
 
   init(library: UUID, lock: Lock?) {
     format = BucketManifest.currentFormat
     self.library = library
     self.lock = lock
+    version = BucketManifest.libraryVersion
   }
 
   func encoded() throws -> Data {

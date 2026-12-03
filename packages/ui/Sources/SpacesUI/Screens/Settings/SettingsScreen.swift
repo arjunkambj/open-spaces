@@ -23,6 +23,9 @@ public struct SettingsScreen: View {
   @Environment(AppModel.self) private var model
   @State private var selection: SettingsSection
   @State private var dialog: SettingsDialog?
+  /// The password the server set-up offers. Made once, so it stays the same while settings are
+  /// open, even when the dialog is closed and opened again.
+  @State private var newServerToken: String
   /// The company the last key dialog was about.
   @State private var lastProvider = AIProvider.anthropic
 
@@ -57,6 +60,7 @@ public struct SettingsScreen: View {
     self.preview = preview
     _selection = State(initialValue: preview.section ?? .general)
     _dialog = State(initialValue: preview.dialog)
+    _newServerToken = State(initialValue: preview.serverToken ?? SpacesDomain.CloudSettings.newServerToken())
   }
 
   public var body: some View {
@@ -84,6 +88,23 @@ public struct SettingsScreen: View {
         Button("Disconnect") {
           dialog = nil
           model.run { try await $0.disconnectCloud() }
+        }
+        .buttonStyle(.spaces(.destructive))
+      }
+      .modal(isPresented: isShowing(.setUpServer)) {
+        ServerSetupDialog(token: $newServerToken, preview: preview) { dialog = nil }
+      }
+      .dialog(
+        isPresented: isShowing(.disconnectServer),
+        title: ServerCopy.disconnectTitle,
+        subtitle: ServerCopy.disconnectWarning
+      ) {
+        EmptyView()
+      } footer: {
+        Button("Cancel") { dialog = nil }.buttonStyle(.spaces()).keyboardShortcut(.defaultAction)
+        Button("Disconnect") {
+          dialog = nil
+          model.run { try await $0.disconnectServer() }
         }
         .buttonStyle(.spaces(.destructive))
       }
@@ -252,6 +273,7 @@ public struct SettingsScreen: View {
 enum SettingsDialog: Hashable, Sendable {
   case apiKey, removeKey, deleteHistory
   case connectCloud, disconnectCloud
+  case setUpServer, disconnectServer
   /// The key of another company (Anthropic, xAI, Google).
   case providerKey(AIProvider)
   case removeProviderKey(AIProvider)
@@ -270,4 +292,10 @@ struct SettingsPreview {
   var cloudDraft = CloudDraft()
   /// Why connecting the cloud storage failed, shown in its dialog.
   var cloudError: String?
+  /// The password the server dialog offers. `nil` makes a new one.
+  var serverToken: String?
+  /// What is already typed into the server address field.
+  var serverAddressDraft = ""
+  /// Why connecting the server failed, shown in its dialog.
+  var serverError: String?
 }

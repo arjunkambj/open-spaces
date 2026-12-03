@@ -356,6 +356,10 @@ enum SetupLinks {
     }
   }
   static let cloudGuide = URL(string: "https://github.com/arjunkambj/open-spaces/blob/main/docs/cloud.md")!
+  static let deployServer = URL(
+    string:
+      "https://deploy.workers.cloudflare.com/?url=https://github.com/arjunkambj/open-spaces/tree/main/apps/cloud"
+  )!
   static let agentsGuide = URL(string: "https://github.com/arjunkambj/open-spaces/blob/main/docs/agents.md")!
   static let repository = URL(string: "https://github.com/arjunkambj/open-spaces")!
 }

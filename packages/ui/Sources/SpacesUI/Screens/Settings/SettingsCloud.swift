@@ -25,6 +25,9 @@ struct CloudStorageSettings: View {
         }
       }
     }
+    if let cloud = model.settings.cloud {
+      CloudServerSettings(cloud: cloud, dialog: $dialog)
+    }
     PageSection("How it works") {
       Card {
         VStack(alignment: .leading, spacing: Spaces.Space.l) {
@@ -316,7 +319,8 @@ enum CloudCopy {
     Fact(
       symbol: "externaldrive",
       title: "Your storage",
-      detail: "You own the bucket. Spaces has no server, so your files go only to your storage."
+      detail:
+        "You own the bucket. There is no Spaces company server, so your files go only to places you own."
     ),
     Fact(
       symbol: "lock",

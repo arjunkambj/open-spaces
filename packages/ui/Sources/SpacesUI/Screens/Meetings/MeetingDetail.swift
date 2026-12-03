@@ -27,6 +27,8 @@ struct MeetingDetail: View {
   @State private var renamingSpeaker: Speaker?
   @State private var newSpeakerName = ""
   @State private var isExporting = false
+  /// The dialog that shares the notes as a web page is open.
+  @State private var isSharingLink = false
   @State private var isStopping = false
   @State private var toast: Toast?
   /// Set once the meeting has been seen, so a meeting that then goes away was deleted.
@@ -180,6 +182,9 @@ struct MeetingDetail: View {
       }
     }
     .toast($toast)
+    .modal(isPresented: $isSharingLink) {
+      MeetingShareDialog(meeting: meeting) { isSharingLink = false }
+    }
     .meetingDeleteDialog($deleting) { doomed in
       MeetingActions.delete(doomed.id, in: model)
       onClose()
@@ -235,6 +240,7 @@ struct MeetingDetail: View {
     .onAppear {
       if preset.confirmsDelete { deleting = meeting }
       if let speaker = preset.renamesSpeaker { startRenaming(speaker) }
+      if preset.sharesLink { isSharingLink = true }
     }
   }
 
@@ -288,12 +294,23 @@ struct MeetingDetail: View {
       .accessibilityLabel("Stop recording")
     } else {
       IconButton("doc.on.doc", label: "Copy the notes and transcript") { copyMarkdown(meeting) }
-      ShareLink(item: MeetingShare(meeting: meeting), preview: SharePreview(meeting.title)) {
+      // Sends the notes and transcript as text, to an app or a person. A web page is "Share" below.
+      ShareLink(item: MeetingMarkdownShare(meeting: meeting), preview: SharePreview(meeting.title)) {
         Image(systemName: "square.and.arrow.up")
       }
       .buttonStyle(IconButtonStyle())
-      .help("Share")
-      .accessibilityLabel("Share")
+      .help("Send a copy")
+      .accessibilityLabel("Send a copy")
+      if phase == .ready {
+        Button {
+          isSharingLink = true
+        } label: {
+          Label(ShareCopy.button(isShared: meeting.share != nil), systemImage: "link")
+        }
+        .buttonStyle(.spaces(.secondary, size: .small))
+        .help("Share the notes as a web page")
+        .accessibilityLabel(meeting.share != nil ? "Shared. Show the link" : "Share the notes as a web page")
+      }
     }
     OverflowMenu {
       if phase != .live {

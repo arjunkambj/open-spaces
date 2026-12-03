@@ -166,6 +166,25 @@ public protocol CloudStore: Sendable {
   /// Throws `SpacesError.cloud` when the bucket cannot be reached or refuses this Mac. A round
   /// that fails part way loses nothing: the next one carries on.
   func sync() async throws -> CloudSyncReport
+
+  /// Checks that the user's own Spaces server at `address` (see `CloudSettings.serverURL`)
+  /// answers to `token` and reads this same bucket, then saves the address in the settings and
+  /// `token` for its host. Needs a connected bucket. Throws `SpacesError.cloud` with a plain
+  /// message when anything does not fit; nothing is saved then.
+  func connectServer(_ address: String, token: String) async throws
+  /// Forgets the server and its password. Pages shared before stay in the bucket until they
+  /// are stopped; the server keeps serving them.
+  func disconnectServer() async throws
+  /// Publishes the notes of a finished meeting as a read-only page on the user's server, and
+  /// returns its address. The page shows the title, date, AI notes, action items and the
+  /// user's own notes; never the transcript or audio. It is never locked, even in a locked
+  /// bucket. Sharing a meeting that is shared already writes the page again, at the same
+  /// address. Throws `SpacesError.cloud` when no server is connected or the bucket cannot be
+  /// reached.
+  func share(_ meeting: Meeting.ID) async throws -> URL
+  /// Takes a meeting's page down, so its link stops working. Does nothing for a meeting that is
+  /// not shared.
+  func stopSharing(_ meeting: Meeting.ID) async throws
 }
 
 /// What one round of `CloudStore.sync()` did.

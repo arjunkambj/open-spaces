@@ -5,8 +5,9 @@ import SpacesDomain
 /// Backblaze B2...), in the user's own account.
 ///
 /// The bucket holds `spaces.json` (its label, always plain), `dictionary.json`, `snippets.json`,
-/// `tasks.json` and `meetings/<ID>/meeting.json` for finished meetings. Anything else in it,
-/// `shared/` included, is left alone. What was copied when is kept in `<root>/.sync/`; see
+/// `tasks.json` and `meetings/<ID>/meeting.json` for finished meetings, plus `shared/<token>.json`,
+/// the page of each shared meeting (always plain), which the user's own server shows. Anything
+/// else in it is left alone. What was copied when is kept in `<root>/.sync/`; see
 /// `docs/data-format.md`.
 ///
 /// Make one per process, next to the `FileLibrary` of the same folder, and share it.
@@ -54,6 +55,22 @@ public actor BucketCloudStore: CloudStore {
     try await inTurn { try await self.round() }
   }
 
+  public func connectServer(_ address: String, token: String) async throws {
+    try await inTurn { try await self.connectServerNow(address, token: token) }
+  }
+
+  public func disconnectServer() async throws {
+    try await inTurn { try await self.disconnectServerNow() }
+  }
+
+  public func share(_ meeting: Meeting.ID) async throws -> URL {
+    try await inTurn { try await self.shareNow(meeting) }
+  }
+
+  public func stopSharing(_ meeting: Meeting.ID) async throws {
+    try await inTurn { try await self.stopSharingNow(meeting) }
+  }
+
   /// Runs `work` after every call made before it has finished, so two never overlap. An actor
   /// alone does not give that: it lets another call in at every `await`.
   private func inTurn<Result: Sendable>(
@@ -62,7 +79,11 @@ public actor BucketCloudStore: CloudStore {
     let previous = tail
     let task = Task {
       await previous?.value
-      return try await work()
+      do {
+        return try await work()
+      } catch let failure as BucketError {
+        throw failure.error
+      }
     }
     tail = Task { _ = await task.result }
     return try await task.value
@@ -91,8 +112,9 @@ public actor BucketCloudStore: CloudStore {
 
     let client = try BucketClient(cloud: cloud, secretKey: secret, session: session)
     try await client.checkAccess()
-    let manifest = try await manifestForConnecting(client, passphrase: passphrase)
-    if let lock = manifest.lock {
+    let (found, tag) = try await manifestForConnecting(client, passphrase: passphrase)
+    try Self.checkVersion(found)
+    if let lock = found.lock {
       guard let passphrase else {
         throw SpacesError.cloud("This bucket is locked with a passphrase. Enter it to connect.")
       }
@@ -105,9 +127,14 @@ public actor BucketCloudStore: CloudStore {
       )
     }
 
+    let manifest = try await upgrade(found, tag: tag, client)
+
     // Every check passed. Only now is anything saved.
     let previous = try await library.settings().cloud
     cloud.locked = manifest.lock != nil
+    // The server reads one bucket. It stays connected only when this is that same bucket again.
+    let sameBucket = (try? previous?.endpointHost()) == host && previous?.bucket == cloud.bucket
+    cloud.serverURL = sameBucket ? previous?.serverURL : nil
     let saved = cloud
     try await secrets.setAPIKey(secret, host: host)
     try await secrets.setCloudPassphrase(saved.locked ? passphrase : nil)
@@ -117,34 +144,70 @@ public actor BucketCloudStore: CloudStore {
     if let old = try? previous?.endpointHost(), old != host {
       try await secrets.setAPIKey(nil, host: old)
     }
+    if !sameBucket, let oldServer = try? previous?.server()?.host?.lowercased(), oldServer != host {
+      try await secrets.setAPIKey(nil, host: oldServer)
+    }
   }
 
-  /// The bucket's manifest. A bucket that has none is set up now: with a lock when
-  /// `passphrase` is given.
+  /// The bucket's manifest and its tag. A bucket that has none is set up now: with a lock
+  /// when `passphrase` is given.
   private func manifestForConnecting(_ client: BucketClient, passphrase: String?) async throws
-    -> BucketManifest
+    -> (manifest: BucketManifest, tag: String)
   {
-    if let (data, _) = try await client.get(BucketManifest.key) { return try BucketManifest.decode(data) }
+    if let found = try await readManifest(client) { return found }
     var lock: BucketManifest.Lock?
     if let passphrase {
       let salt = CloudLock.newSalt()
-      lock = BucketManifest.Lock(salt: salt, check: try key(passphrase, salt: salt).lock(CloudLock.checkText))
+      lock = BucketManifest.Lock(salt: salt, check: try key(passphrase, salt: salt).check())
     }
     let manifest = BucketManifest(library: UUID(), lock: lock)
     switch try await client.put(BucketManifest.key, try manifest.encoded(), when: .absent) {
-    case .written:
-      return manifest
+    case .written(let tag):
+      return (manifest, tag)
     case .conflict:
       // Another Mac set the bucket up at the same moment. Its manifest is the one.
-      guard let (data, _) = try await client.get(BucketManifest.key) else {
+      guard let found = try await readManifest(client) else {
         throw SpacesError.cloud("The bucket could not be set up. Try again in a moment.")
       }
-      return try BucketManifest.decode(data)
+      return found
     }
   }
 
+  private func readManifest(_ client: BucketClient) async throws -> (manifest: BucketManifest, tag: String)? {
+    guard let (data, tag) = try await client.get(BucketManifest.key) else { return nil }
+    return (try BucketManifest.decode(data), tag)
+  }
+
+  /// Throws when an app newer than this one copied into the bucket: this one would drop what
+  /// that app wrote that it does not know.
+  private static func checkVersion(_ manifest: BucketManifest) throws {
+    guard (manifest.version ?? 0) <= BucketManifest.libraryVersion else {
+      throw SpacesError.cloud("Another Mac uses a newer Spaces. Update Spaces on this Mac to keep syncing.")
+    }
+  }
+
+  /// The manifest, saying this app's `libraryVersion` when it said an older one, so older apps
+  /// stop copying before this one writes anything they would not keep.
+  private func upgrade(_ manifest: BucketManifest, tag: String, _ client: BucketClient) async throws
+    -> BucketManifest
+  {
+    guard (manifest.version ?? 0) < BucketManifest.libraryVersion else { return manifest }
+    var upgraded = manifest
+    upgraded.version = BucketManifest.libraryVersion
+    guard
+      case .written = try await client.put(BucketManifest.key, try upgraded.encoded(), when: .matches(tag))
+    else {
+      throw SpacesError.cloud("The bucket changed while this Mac was reading it. Try again in a moment.")
+    }
+    return upgraded
+  }
+
   private func disconnectNow() async throws {
-    if let host = try? await library.settings().cloud?.endpointHost() {
+    let cloud = try? await library.settings().cloud
+    if let server = try? cloud?.server()?.host {
+      try await secrets.setAPIKey(nil, host: server.lowercased())
+    }
+    if let host = try? cloud?.endpointHost() {
       try await secrets.setAPIKey(nil, host: host)
     }
     try await secrets.setCloudPassphrase(nil)
@@ -180,63 +243,202 @@ public actor BucketCloudStore: CloudStore {
 
   private static let bucketChanged = SpacesError.cloud(
     "The bucket was changed or emptied since this Mac connected to it, so nothing was copied. "
-      + "Connect again in Settings."
+      + "Disconnect and connect again in Settings → Cloud."
   )
 
   private func round() async throws -> CloudSyncReport {
     guard let cloud = try await library.settings().cloud else { return CloudSyncReport() }
-    guard let secret = try await secrets.apiKey(for: try cloud.endpointHost()) else {
-      throw SpacesError.cloud(
-        "The secret half of your storage access key is missing. Connect again in Settings."
-      )
-    }
-    let client = try BucketClient(cloud: cloud, secretKey: secret, session: session)
+    let client = try await storage(cloud)
 
     // A bucket with no label, or another one, is not "everything was deleted": stop here.
-    guard let (manifestData, _) = try await client.get(BucketManifest.key) else { throw Self.bucketChanged }
-    let manifest = try BucketManifest.decode(manifestData)
+    guard let (found, tag) = try await readManifest(client) else { throw Self.bucketChanged }
+    try Self.checkVersion(found)
     let saved = try syncFolder.load()
-    var state = saved ?? CloudSyncState(library: manifest.library)
-    guard manifest.library == state.library, (manifest.lock != nil) == cloud.locked else {
+    var state = saved ?? CloudSyncState(library: found.library)
+    guard found.library == state.library, (found.lock != nil) == cloud.locked else {
       throw Self.bucketChanged
     }
+    let manifest = try await upgrade(found, tag: tag, client)
     var context = Context(client: client)
     if let lock = manifest.lock {
       guard let passphrase = try await secrets.cloudPassphrase() else {
         throw SpacesError.cloud(
-          "The passphrase for your cloud storage is missing. Connect again in Settings."
+          "The passphrase for your cloud storage is missing. Disconnect and connect again in Settings → Cloud."
         )
       }
       let unlocking = try key(passphrase, salt: lock.salt)
       guard unlocking.opens(check: lock.check) else {
-        throw SpacesError.cloud("That passphrase does not unlock this bucket. Connect again in Settings.")
+        throw SpacesError.cloud(
+          "Your saved passphrase does not unlock this bucket. Disconnect and connect again in Settings → Cloud."
+        )
       }
       context.lock = unlocking
     }
 
     var remote: [SyncPath: String] = [:]
+    var pages: [BucketClient.Object] = []
     for object in try await client.list() {
-      if let path = SyncPath(key: object.key) { remote[path] = object.etag }
+      if let path = SyncPath(key: object.key) {
+        remote[path] = object.etag
+      } else if SpacesServer.token(inKey: object.key) != nil {
+        pages.append(object)
+      }
     }
     let (local, skipped) = try readLocal(state)
 
     var report = CloudSyncReport()
-    do {
-      for path in Set(remote.keys).union(local.keys).subtracting(skipped).sorted() {
+    // A file that fails is left for the next round, and the others go on. Only a bucket that
+    // cannot be used at all stops the round.
+    var firstFailure: SpacesError?
+    for path in Set(remote.keys).union(local.keys).subtracting(skipped).sorted() {
+      do {
         try await settle(path, local: local[path], remoteTag: remote[path], context, &state, &report)
+      } catch let failure as BucketError where failure.stopsRound {
+        // What was done stays done; the next round carries on from there.
+        if state != saved { try? syncFolder.save(state) }
+        throw failure
+      } catch {
+        let reason =
+          (error as? BucketError)?.error ?? (error as? SpacesError) ?? .storage(error.localizedDescription)
+        firstFailure =
+          firstFailure
+          ?? .cloud("\(path.label) could not be copied this time. \(reason.errorDescription ?? "")")
       }
-    } catch {
-      // What was done stays done; the next round carries on from there.
-      if state != saved { try? syncFolder.save(state) }
-      throw error
     }
     if state != saved { try syncFolder.save(state) }
+    report.sent += try await removeOrphanPages(pages, client)
+    if let firstFailure { throw firstFailure }
     report.finishedAt = Date()
     return report
   }
 
+  /// How long a share page whose meeting is nowhere on this Mac is kept: another Mac may have
+  /// shared the meeting a moment ago, and its `meeting.json` not have arrived yet.
+  private static let orphanGrace: TimeInterval = 3_600
+
+  /// Deletes the share pages that no meeting on this Mac names any more (the meeting was
+  /// deleted, here, on another Mac or by an AI tool), once they are older than `orphanGrace`.
+  /// Returns how many it deleted.
+  private func removeOrphanPages(_ pages: [BucketClient.Object], _ client: BucketClient) async throws -> Int {
+    let cutoff = Date().addingTimeInterval(-Self.orphanGrace)
+    // Reading every meeting is only worth it when some page is old enough to go.
+    guard !Self.orphans(pages, keeping: [], before: cutoff).isEmpty else { return 0 }
+    // Every meeting counts, finished or not: one being processed again keeps its page.
+    let named = Set(try await library.meetings().compactMap { $0.share?.token })
+    var removed = 0
+    for key in Self.orphans(pages, keeping: named, before: cutoff) {
+      try await client.delete(key)
+      removed += 1
+    }
+    return removed
+  }
+
+  /// The keys of the share pages in `pages` whose token is not in `keeping` and that were last
+  /// written before `cutoff`. A page with no time is kept.
+  private static func orphans(_ pages: [BucketClient.Object], keeping: Set<String>, before cutoff: Date)
+    -> [String]
+  {
+    pages.compactMap { page in
+      guard let token = SpacesServer.token(inKey: page.key), !keeping.contains(token),
+        let written = page.lastModified, written < cutoff
+      else { return nil }
+      return page.key
+    }
+  }
+
+  /// A client for the bucket in `cloud`, with the secret key saved for its address.
+  private func storage(_ cloud: CloudSettings) async throws -> BucketClient {
+    guard let secret = try await secrets.apiKey(for: try cloud.endpointHost()) else {
+      throw SpacesError.cloud(
+        "The secret half of your storage access key is missing. Disconnect and connect again in Settings → Cloud."
+      )
+    }
+    return try BucketClient(cloud: cloud, secretKey: secret, session: session)
+  }
+
+  // MARK: Own server and share links
+
+  private func connectServerNow(_ address: String, token given: String) async throws {
+    guard var cloud = try await library.settings().cloud else {
+      throw SpacesError.cloud("Connect your storage first.")
+    }
+    let server = try CloudSettings.serverAddress(address)
+    let host = server.host!.lowercased()
+    let token = given.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !token.isEmpty else { throw SpacesError.cloud("Fill in the server's password.") }
+    // Each host has one saved key. The storage service's must never be replaced by this one.
+    guard host != (try cloud.endpointHost()) else {
+      throw SpacesError.cloud("The server address must be your Spaces server, not the storage address.")
+    }
+
+    let status = try await SpacesServer.status(of: server, token: token, session: session)
+    guard let (manifestData, _) = try await storage(cloud).get(BucketManifest.key) else {
+      throw Self.bucketChanged
+    }
+    let manifest = try BucketManifest.decode(manifestData)
+    guard status.library == manifest.library else {
+      throw SpacesError.cloud(
+        "Your server uses a different bucket from this Mac. Bind it to the bucket \(cloud.bucket)."
+      )
+    }
+
+    // Every check passed. Only now is anything saved.
+    let previous = try? cloud.server()?.host?.lowercased()
+    cloud.serverURL = server.absoluteString
+    let saved = cloud
+    try await secrets.setAPIKey(token, host: host)
+    try await library.updateSettings { $0.cloud = saved }
+    if let previous, previous != host { try await secrets.setAPIKey(nil, host: previous) }
+  }
+
+  private func disconnectServerNow() async throws {
+    if let host = try? await library.settings().cloud?.server()?.host {
+      try await secrets.setAPIKey(nil, host: host.lowercased())
+    }
+    try await library.updateSettings { $0.cloud?.serverURL = nil }
+  }
+
+  private func shareNow(_ id: Meeting.ID) async throws -> URL {
+    guard let cloud = try await library.settings().cloud, let server = try cloud.server() else {
+      throw SpacesError.cloud("Connect your own server in Settings to share meetings.")
+    }
+    guard let meeting = try await library.meeting(id) else { throw SpacesError.notFound("The meeting") }
+    guard meeting.status == .ready else {
+      throw SpacesError.cloud("Only a finished meeting can be shared. Try again when its notes are ready.")
+    }
+    // A token that is not in the form the server reads would make a link that never works.
+    let token =
+      meeting.share.map(\.token).flatMap { SpacesServer.isToken($0) ? $0 : nil } ?? MeetingShare.newToken()
+    let sharedAt = Date()
+    let client = try await storage(cloud)
+    // Always plain, even in a locked bucket: the server shows it to anyone with the link.
+    let page = try LibraryJSON.encode(SpacesServer.Page(meeting, sharedAt: sharedAt))
+    _ = try await client.put(SpacesServer.pageKey(token), page, when: .always)
+    let saved = try await library.updateMeeting(id) {
+      $0.share = MeetingShare(token: token, sharedAt: sharedAt)
+    }
+    guard saved != nil else {
+      // Deleted while the page was being written: take the page down again.
+      try await client.delete(SpacesServer.pageKey(token))
+      throw SpacesError.notFound("The meeting")
+    }
+    return server.appendingPathComponent("s").appendingPathComponent(token)
+  }
+
+  private func stopSharingNow(_ id: Meeting.ID) async throws {
+    guard let token = try await library.meeting(id)?.share?.token else { return }
+    guard let cloud = try await library.settings().cloud else {
+      throw SpacesError.cloud("Connect your storage in Settings → Cloud to stop sharing this meeting.")
+    }
+    if SpacesServer.isToken(token) { try await storage(cloud).delete(SpacesServer.pageKey(token)) }
+    try await library.updateMeeting(id) { meeting in
+      if meeting.share?.token == token { meeting.share = nil }
+    }
+  }
+
   /// The copied files in the data folder, and the paths to leave alone this round: a meeting
-  /// still being recorded or processed, or a file that changed and cannot be read.
+  /// that is not finished (see `Prepared.unfinished`), a meeting folder with no `meeting.json`,
+  /// or a file that changed and cannot be read.
   private func readLocal(_ state: CloudSyncState) throws -> (
     files: [SyncPath: LocalFile], skipped: Set<SyncPath>
   ) {
@@ -253,7 +455,12 @@ public actor BucketCloudStore: CloudStore {
     var files: [SyncPath: LocalFile] = [:]
     var skipped = Set<SyncPath>()
     for (path, url) in urls {
-      guard let (data, _) = try FileAccess.read(url) else { continue }
+      guard let (data, _) = try FileAccess.read(url) else {
+        // A meeting folder without its file is not a deleted meeting: the file may have been
+        // set aside because it would not load, or not be written yet. Only a gone folder is.
+        if case .meeting = path { skipped.insert(path) }
+        continue
+      }
       let file = LocalFile(url: url, data: data, hash: data.sha256Hex)
       files[path] = file
       // A file that is as it was at the last copy was fine then, and still is.
@@ -273,6 +480,10 @@ public actor BucketCloudStore: CloudStore {
     _ state: inout CloudSyncState,
     _ report: inout CloudSyncReport
   ) async throws {
+    if SyncPath.topLevel.contains(path) {
+      try await settleTopLevel(path, local: local, remoteTag: remoteTag, context, &state, &report)
+      return
+    }
     let entry = state.files[path.key]
     let localChanged = entry == nil || local?.hash != entry?.hash
     let remoteChanged = entry == nil || remoteTag != entry?.etag
@@ -288,9 +499,12 @@ public actor BucketCloudStore: CloudStore {
           &state,
           &report
         )
-      } else if remoteTag != nil {
-        // Deleted here, left alone there.
-        try await context.client.delete(path.key)
+      } else if let remoteTag {
+        // Deleted here, left alone there. Unless it was changed there since the listing: then
+        // the next round brings the change back, since a change beats a delete.
+        guard try await context.client.head(path.key) == remoteTag,
+          try await context.client.delete(path.key, ifMatch: remoteTag)
+        else { return }
         try forget(path, &state)
         report.sent += 1
       } else {
@@ -323,6 +537,40 @@ public actor BucketCloudStore: CloudStore {
     }
   }
 
+  /// The dictionary, snippets and tasks are never deleted, on either side: the app never deletes
+  /// them, so a missing file means nothing is there yet, or one that would not load was set
+  /// aside. Each side that lacks the file gets the other's.
+  private func settleTopLevel(
+    _ path: SyncPath,
+    local: LocalFile?,
+    remoteTag: String?,
+    _ context: Context,
+    _ state: inout CloudSyncState,
+    _ report: inout CloudSyncReport
+  ) async throws {
+    guard let local else {
+      if remoteTag != nil {
+        try await download(path, over: nil, context, &state, &report)
+      } else {
+        try forget(path, &state)
+      }
+      return
+    }
+    guard let remoteTag else {
+      try await upload(path, local, when: .absent, context, &state, &report)
+      return
+    }
+    let entry = state.files[path.key]
+    let localChanged = entry == nil || local.hash != entry?.hash
+    let remoteChanged = entry == nil || remoteTag != entry?.etag
+    switch (localChanged, remoteChanged) {
+    case (false, false): return
+    case (true, false): try await upload(path, local, when: .matches(remoteTag), context, &state, &report)
+    case (false, true): try await download(path, over: local, context, &state, &report)
+    case (true, true): try await merge(path, local, remoteTag: remoteTag, context, &state, &report)
+    }
+  }
+
   private func upload(
     _ path: SyncPath,
     _ local: LocalFile,
@@ -332,7 +580,7 @@ public actor BucketCloudStore: CloudStore {
     _ report: inout CloudSyncReport
   ) async throws {
     guard case .ready(let content, _)? = Self.prepare(path, local.data) else { return }
-    let body = try context.lock?.lock(content) ?? content
+    let body = try context.lock?.lock(content, for: path.key) ?? content
     guard case .written(let etag) = try await context.client.put(path.key, body, when: condition) else {
       return
     }
@@ -389,7 +637,7 @@ public actor BucketCloudStore: CloudStore {
     }
     var etag = remote.etag
     if merged.content != remote.content {
-      let body = try context.lock?.lock(merged.content) ?? merged.content
+      let body = try context.lock?.lock(merged.content, for: path.key) ?? merged.content
       // Somebody else wrote in between: the next round merges again, with this Mac's file as it is now.
       guard case .written(let tag) = try await context.client.put(path.key, body, when: .matches(remote.etag))
       else { return }
@@ -412,7 +660,8 @@ public actor BucketCloudStore: CloudStore {
     case ready(Remote)
     /// Deleted since the listing.
     case gone
-    /// A meeting that is not finished. Not used, and looked at again next round.
+    /// A meeting that is not finished (see `Prepared.unfinished`). Not used, and looked at again
+    /// next round.
     case unfinished
     /// It does not unlock, or does not read as its type. Never written into the data folder.
     case unreadable(etag: String)
@@ -421,7 +670,7 @@ public actor BucketCloudStore: CloudStore {
   private func fetch(_ path: SyncPath, _ context: Context) async throws -> Fetched {
     guard let (body, etag) = try await context.client.get(path.key) else { return .gone }
     var plain: Data? = body
-    if let lock = context.lock { plain = lock.unlock(body) }
+    if let lock = context.lock { plain = lock.unlock(body, for: path.key) }
     switch plain.flatMap({ Self.prepare(path, $0) }) {
     case .ready(let content, let markdown)?:
       return .ready(Remote(content: content, markdown: markdown, etag: etag))
@@ -501,7 +750,9 @@ public actor BucketCloudStore: CloudStore {
     /// It reads as its type. `content` is that value written the way the data folder writes
     /// it; `markdown` is the `notes.md` of a meeting.
     case ready(content: Data, markdown: String?)
-    /// A meeting still being recorded or processed. Not copied either way.
+    /// A meeting that is not finished: still being recorded or processed, or with a failure
+    /// (`status` failed, or ready with part of it failed). Its retry needs the audio, which only
+    /// the Mac that recorded it has, so it is not copied either way until it is fixed.
     case unfinished
   }
 
@@ -532,7 +783,7 @@ public actor BucketCloudStore: CloudStore {
       guard var meeting = try? LibraryJSON.decode(Meeting.self, from: data) else { return nil }
       // The folder's name is the meeting's id, whatever the file says.
       meeting.id = id
-      guard meeting.status == .ready || meeting.status == .failed else { return .unfinished }
+      guard meeting.status == .ready, meeting.failure == nil else { return .unfinished }
       return (try? LibraryJSON.encode(meeting)).map { .ready(content: $0, markdown: meeting.markdown()) }
     }
   }

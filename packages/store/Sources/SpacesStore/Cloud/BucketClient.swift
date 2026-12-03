@@ -6,14 +6,16 @@ import SpacesDomain
 /// and signed with AWS Signature Version 4.
 ///
 /// The secret key is only ever used to sign; it is never sent, logged or put in an error.
-/// Every failure is a `SpacesError.cloud` worded for people, except a write that lost a race,
-/// which `put` reports as `.conflict`.
+/// Every failure is a `BucketError` worded for people, except a write or delete that lost a
+/// race, which `put` and `delete` report as `.conflict` and `false`.
 struct BucketClient: Sendable {
   /// One object as a listing describes it.
   struct Object: Sendable, Equatable {
     var key: String
     var etag: String
     var size: Int64
+    /// When it was last written, by the service's clock. `nil` when the listing did not say.
+    var lastModified: Date?
   }
 
   /// What a conditional write came to.
@@ -30,6 +32,8 @@ struct BucketClient: Sendable {
     case matches(String)
     /// Only when there is no object with that key yet.
     case absent
+    /// Whatever is there.
+    case always
   }
 
   private let endpoint: URL
@@ -62,6 +66,14 @@ struct BucketClient: Sendable {
 
   // MARK: Operations
 
+  /// The address requests go to: the endpoint without a port that its scheme implies, so the
+  /// `Host` header URLSession sends is exactly the one that is signed.
+  private var port: Int? {
+    guard let port = endpoint.port else { return nil }
+    let implied = endpoint.scheme?.lowercased() == "https" ? 443 : 80
+    return port == implied ? nil : port
+  }
+
   /// Checks that the bucket is there and the key may read it. Cheap: lists one object.
   func checkAccess() async throws {
     let (status, body, _) = try await send("GET", key: nil, query: ["list-type": "2", "max-keys": "1"])
@@ -78,12 +90,12 @@ struct BucketClient: Sendable {
       let (status, body, _) = try await send("GET", key: nil, query: query)
       guard status == 200 else { throw failure(status: status, body: body) }
       guard let page = ListPage(parsing: body) else {
-        throw SpacesError.cloud("Your cloud storage sent a list of files that could not be read.")
+        throw BucketError.bucket("Your cloud storage sent a list of files that could not be read.")
       }
       objects += page.objects
       token = page.truncated ? page.nextToken : nil
       if page.truncated, token == nil {
-        throw SpacesError.cloud("Your cloud storage sent only part of the list of files.")
+        throw BucketError.bucket("Your cloud storage sent only part of the list of files.")
       }
     } while token != nil
     return objects
@@ -103,6 +115,7 @@ struct BucketClient: Sendable {
     switch condition {
     case .matches(let tag): headers["if-match"] = ETag.tidy(tag)
     case .absent: headers["if-none-match"] = "*"
+    case .always: break
     }
     let (status, body, response) = try await send("PUT", key: key, headers: headers, body: data)
     // 409 is how some services say two conditional writes met at once.
@@ -115,11 +128,26 @@ struct BucketClient: Sendable {
     return .written(etag: try etag(of: response))
   }
 
-  /// Deletes the object. An object that is not there is not an error.
-  func delete(_ key: String) async throws {
-    let (status, body, _) = try await send("DELETE", key: key)
-    if status == 404, ServiceError(parsing: body)?.code != "NoSuchBucket" { return }
+  /// The object's tag, or `nil` when there is no such object. Reads no content.
+  func head(_ key: String) async throws -> String? {
+    let (status, _, response) = try await send("HEAD", key: key)
+    // A HEAD reply has no body to say which kind of 404 it is.
+    if status == 404 { return nil }
+    guard status == 200 else { throw failure(status: status, body: Data()) }
+    return try etag(of: response)
+  }
+
+  /// Deletes the object. With `ifMatch`, asks the service to delete it only while it still has
+  /// that tag; a service that keeps that condition and finds another tag answers 412, and this
+  /// returns false. An object that is not there is not an error.
+  @discardableResult
+  func delete(_ key: String, ifMatch tag: String? = nil) async throws -> Bool {
+    let headers = tag.map { ["if-match": ETag.tidy($0)] } ?? [:]
+    let (status, body, _) = try await send("DELETE", key: key, headers: headers)
+    if status == 412 { return false }
+    if status == 404, ServiceError(parsing: body)?.code != "NoSuchBucket" { return true }
     guard status == 200 || status == 204 else { throw failure(status: status, body: body) }
+    return true
   }
 
   // MARK: Requests
@@ -131,9 +159,8 @@ struct BucketClient: Sendable {
     headers extra: [String: String] = [:],
     body: Data = Data()
   ) async throws -> (status: Int, body: Data, response: HTTPURLResponse) {
-    var path = endpoint.path
-    while path.hasSuffix("/") { path.removeLast() }
-    path += "/" + bucket
+    // `CloudSettings.endpointURL` takes no address with a path, so the bucket comes first.
+    var path = "/" + bucket
     if let key { path += "/" + key }
     let canonicalPath = path.split(separator: "/", omittingEmptySubsequences: false)
       .map { SigV4.encode(String($0)) }.joined(separator: "/")
@@ -144,11 +171,11 @@ struct BucketClient: Sendable {
     var parts = URLComponents()
     parts.scheme = endpoint.scheme
     parts.host = endpoint.host
-    parts.port = endpoint.port
+    parts.port = port
     parts.percentEncodedPath = canonicalPath
     if !canonicalQuery.isEmpty { parts.percentEncodedQuery = canonicalQuery }
     guard let url = parts.url else {
-      throw SpacesError.cloud("The storage address is not a web address. It looks like https://example.com.")
+      throw BucketError.bucket("The storage address is not a web address. It looks like https://example.com.")
     }
 
     var request = URLRequest(url: url)
@@ -156,7 +183,7 @@ struct BucketClient: Sendable {
     if method == "PUT" { request.httpBody = body }
     let signed = SigV4.sign(
       method: method,
-      host: endpoint.port.map { "\(endpoint.host!):\($0)" } ?? endpoint.host!,
+      host: port.map { "\(endpoint.host!):\($0)" } ?? endpoint.host!,
       path: canonicalPath,
       query: canonicalQuery,
       headers: extra,
@@ -173,19 +200,22 @@ struct BucketClient: Sendable {
     do {
       (data, response) = try await session.data(for: request)
     } catch let error as URLError {
-      throw BucketClient.unreachable(error, host: endpoint.host ?? "")
+      throw BucketError(error: BucketClient.unreachable(error, host: endpoint.host ?? ""), stopsRound: true)
     } catch {
-      throw SpacesError.cloud("Could not reach your cloud storage. Check your internet connection.")
+      throw BucketError.bucket("Could not reach your cloud storage. Check your internet connection.")
     }
     guard let http = response as? HTTPURLResponse else {
-      throw SpacesError.cloud("Your cloud storage sent a reply that could not be read.")
+      throw BucketError.bucket("Your cloud storage sent a reply that could not be read.")
     }
     return (http.statusCode, data, http)
   }
 
   private func etag(of response: HTTPURLResponse) throws -> String {
     guard let value = response.value(forHTTPHeaderField: "ETag"), !value.isEmpty else {
-      throw SpacesError.cloud("Your cloud storage did not say which version of a file it holds.")
+      throw BucketError(
+        error: .cloud("Your cloud storage did not say which version of a file it holds."),
+        stopsRound: false
+      )
     }
     return ETag.tidy(value)
   }
@@ -208,8 +238,22 @@ struct BucketClient: Sendable {
     }
   }
 
-  /// The message for a reply that is not a success.
-  private func failure(status: Int, body: Data) -> SpacesError {
+  /// The error for a reply that is not a success. Only a refusal that is about one request
+  /// (not about the address, the key, the bucket or the service as a whole) lets a round go on.
+  private func failure(status: Int, body: Data) -> BucketError {
+    let message = failureMessage(status: status, body: body)
+    let known = ServiceError(parsing: body)?.code ?? ""
+    let aboutThisRequest =
+      (400..<500).contains(status) && ![401, 403, 404].contains(status)
+      && ![
+        "InvalidAccessKeyId", "SignatureDoesNotMatch", "InvalidToken", "AuthorizationHeaderMalformed",
+        "PermanentRedirect", "IllegalLocationConstraintException", "NoSuchBucket", "AccessDenied",
+        "AllAccessDisabled", "RequestTimeTooSkewed", "SlowDown",
+      ].contains(known)
+    return BucketError(error: message, stopsRound: !aboutThisRequest)
+  }
+
+  private func failureMessage(status: Int, body: Data) -> SpacesError {
     let error = ServiceError(parsing: body)
     let wrongRegion = error?.message.localizedCaseInsensitiveContains("region") == true
     switch error?.code {
@@ -248,6 +292,19 @@ struct BucketClient: Sendable {
       let code = error?.code.isEmpty == false ? "\(error!.code), " : ""
       return .cloud("Your cloud storage refused the request (\(code)error \(status)).")
     }
+  }
+}
+
+/// A failed request to the bucket.
+struct BucketError: Error {
+  /// What to tell the person.
+  var error: SpacesError
+  /// True when the bucket cannot be used at all right now (no connection, the key refused, no
+  /// such bucket, the service down): the round stops. False when only this one request failed.
+  var stopsRound: Bool
+
+  static func bucket(_ message: String) -> BucketError {
+    BucketError(error: .cloud(message), stopsRound: true)
   }
 }
 
@@ -362,7 +419,8 @@ private struct ListPage {
           BucketClient.Object(
             key: key,
             etag: ETag.tidy(element.children["ETag"] ?? ""),
-            size: Int64(element.children["Size"] ?? "") ?? 0
+            size: Int64(element.children["Size"] ?? "") ?? 0,
+            lastModified: element.children["LastModified"].flatMap(Timestamp.date(from:))
           )
         )
       case ["ListBucketResult", "IsTruncated"]:
