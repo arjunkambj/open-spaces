@@ -3,40 +3,41 @@ import { shortcuts } from "../content";
 
 export function Shortcuts() {
   return (
-    <section id="dictation" className="frame grid gap-x-16 gap-y-10 py-24 sm:py-32 lg:grid-cols-[5fr_7fr]">
-      <div>
-        <h2 className="display text-[clamp(2.5rem,5vw,4rem)] leading-[1.02]">{shortcuts.title}</h2>
-        <p className="mt-5 max-w-md text-lg text-pretty text-neutral-600 dark:text-neutral-300">{shortcuts.extras}</p>
-      </div>
+    <section id="dictation" className="frame py-24 sm:py-32">
+      <p className="tag">{shortcuts.label}</p>
+      <h2 className="giant">{shortcuts.title}</h2>
+      <p className="text-muted mt-7 max-w-[46ch] text-xl text-pretty">{shortcuts.extras}</p>
 
-      <div>
-        <p className="label">{shortcuts.lead}</p>
-        <dl className="mt-4 border-t border-neutral-900/10 dark:border-white/10">
-          {shortcuts.items.map((shortcut) => (
-            <div
-              key={shortcut.name}
-              className="grid gap-x-8 gap-y-3 border-b border-neutral-900/10 py-5 sm:grid-cols-[16rem_1fr] dark:border-white/10"
-            >
-              <dt className="flex flex-wrap items-center gap-1.5">
-                {shortcut.keys.map((key, index) => (
-                  <Fragment key={key}>
-                    {index > 0 && (
-                      <span className="text-neutral-400" aria-hidden="true">
-                        +
-                      </span>
-                    )}
-                    <kbd className="key">{key}</kbd>
-                  </Fragment>
-                ))}
-              </dt>
-              <dd>
-                <span className="font-semibold">{shortcut.name}.</span>{" "}
-                <span className="text-neutral-600 dark:text-neutral-300">{shortcut.text}</span>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </div>
+      <dl className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
+        {shortcuts.items.map((shortcut, index) => (
+          <div
+            key={shortcut.name}
+            className={`flex min-h-56 flex-col justify-between gap-10 rounded-[1.75rem] p-7 ${
+              index === 0 ? "bg-ink text-white sm:col-span-2 lg:col-span-3 dark:bg-[#2c2a26]" : "bg-soft"
+            } ${index === 1 ? "lg:col-span-3" : index > 1 ? "lg:col-span-2" : ""}`}
+          >
+            <dt className="order-2">
+              <span className="display block text-[2.1rem] leading-[1.05]">{shortcut.name}</span>
+              <span className={`mt-2 block text-[17px] text-pretty ${index === 0 ? "text-white/75" : "text-muted"}`}>
+                {shortcut.text}
+              </span>
+            </dt>
+            <dd className="order-1 flex flex-wrap items-center gap-2">
+              {shortcut.keys.map((key, keyIndex) => (
+                <Fragment key={key}>
+                  {keyIndex > 0 && (
+                    <span className="font-semibold opacity-50" aria-hidden="true">
+                      +
+                    </span>
+                  )}
+                  <kbd className={index === 0 ? "key text-ink bg-white" : "key"}>{key}</kbd>
+                </Fragment>
+              ))}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className="label mt-5">{shortcuts.lead}</p>
     </section>
   );
 }
