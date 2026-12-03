@@ -306,7 +306,13 @@ public actor BucketCloudStore: CloudStore {
       }
     }
     if state != saved { try syncFolder.save(state) }
-    report.sent += try await removeOrphanPages(pages, client)
+    let remoteMeetings = Set(
+      remote.keys.compactMap { path -> Meeting.ID? in
+        guard case .meeting(let id) = path else { return nil }
+        return id
+      }
+    )
+    report.sent += try await removeOrphanPages(pages, remoteMeetings: remoteMeetings, client)
     if let firstFailure { throw firstFailure }
     report.finishedAt = Date()
     return report
@@ -316,21 +322,48 @@ public actor BucketCloudStore: CloudStore {
   /// shared the meeting a moment ago, and its `meeting.json` not have arrived yet.
   private static let orphanGrace: TimeInterval = 3_600
 
-  /// Deletes the share pages that no meeting on this Mac names any more (the meeting was
-  /// deleted, here, on another Mac or by an AI tool), once they are older than `orphanGrace`.
-  /// Returns how many it deleted.
-  private func removeOrphanPages(_ pages: [BucketClient.Object], _ client: BucketClient) async throws -> Int {
+  /// Deletes the share pages left behind when their meeting was deleted (here, on another Mac or
+  /// by an AI tool). A page goes only when it is older than `orphanGrace`, no meeting on this
+  /// Mac names its token, and the meeting the page says it shows is gone: not in this Mac's
+  /// meetings folder and not in the bucket (`remoteMeetings`). Another Mac may have shared that
+  /// meeting while this one has not got its change yet. A page that does not say its meeting
+  /// goes on the first two rules alone. Returns how many it deleted.
+  private func removeOrphanPages(
+    _ pages: [BucketClient.Object],
+    remoteMeetings: Set<Meeting.ID>,
+    _ client: BucketClient
+  ) async throws -> Int {
     let cutoff = Date().addingTimeInterval(-Self.orphanGrace)
     // Reading every meeting is only worth it when some page is old enough to go.
     guard !Self.orphans(pages, keeping: [], before: cutoff).isEmpty else { return 0 }
     // Every meeting counts, finished or not: one being processed again keeps its page.
-    let named = Set(try await library.meetings().compactMap { $0.share?.token })
+    let meetings = try await library.meetings()
+    let named = Set(meetings.compactMap { $0.share?.token })
+    let around = Set(meetings.map(\.id)).union(remoteMeetings)
     var removed = 0
     for key in Self.orphans(pages, keeping: named, before: cutoff) {
+      guard let (data, _) = try await client.get(key) else { continue }
+      if let id = (try? JSONDecoder().decode(PageMeeting.self, from: data))?.meeting,
+        around.contains(id) || hasMeetingFolder(id)
+      {
+        continue
+      }
       try await client.delete(key)
       removed += 1
     }
     return removed
+  }
+
+  /// The one field of a share page the sweep reads.
+  private struct PageMeeting: Decodable {
+    var meeting: UUID?
+  }
+
+  /// Whether this Mac has a folder for the meeting, even one whose `meeting.json` is set aside.
+  private func hasMeetingFolder(_ id: Meeting.ID) -> Bool {
+    [id.uuidString, id.uuidString.lowercased()].contains { name in
+      FileManager.default.fileExists(atPath: layout.meetingFolder(name).path)
+    }
   }
 
   /// The keys of the share pages in `pages` whose token is not in `keeping` and that were last
@@ -403,8 +436,13 @@ public actor BucketCloudStore: CloudStore {
       throw SpacesError.cloud("Connect your own server in Settings to share meetings.")
     }
     guard let meeting = try await library.meeting(id) else { throw SpacesError.notFound("The meeting") }
-    guard meeting.status == .ready else {
-      throw SpacesError.cloud("Only a finished meeting can be shared. Try again when its notes are ready.")
+    // A meeting that is not copied would keep its link on this Mac only.
+    guard Self.isCopied(meeting) else {
+      throw SpacesError.cloud(
+        meeting.status == .ready
+          ? "Part of this meeting needs to be tried again first. Then you can share it."
+          : "Only a finished meeting can be shared. Try again when its notes are ready."
+      )
     }
     // A token that is not in the form the server reads would make a link that never works.
     let token =
@@ -502,9 +540,8 @@ public actor BucketCloudStore: CloudStore {
       } else if let remoteTag {
         // Deleted here, left alone there. Unless it was changed there since the listing: then
         // the next round brings the change back, since a change beats a delete.
-        guard try await context.client.head(path.key) == remoteTag,
-          try await context.client.delete(path.key, ifMatch: remoteTag)
-        else { return }
+        guard try await context.client.head(path.key) == remoteTag else { return }
+        try await context.client.delete(path.key)
         try forget(path, &state)
         report.sent += 1
       } else {
@@ -595,7 +632,8 @@ public actor BucketCloudStore: CloudStore {
     _ state: inout CloudSyncState,
     _ report: inout CloudSyncReport
   ) async throws {
-    guard case .ready(let remote) = try await fetch(path, context) else { return }
+    guard case .ready(let found) = try await fetch(path, context) else { return }
+    let remote = Self.patched(found, path, local: local)
     if remote.content != local?.data {
       guard try writeLocal(path, remote.content, markdown: remote.markdown, replacing: local) else { return }
       report.received += 1
@@ -620,7 +658,7 @@ public actor BucketCloudStore: CloudStore {
       try await upload(path, local, when: .matches(etag), context, &state, &report)
       return
     case .ready(let found):
-      remote = found
+      remote = Self.patched(found, path, local: local)
     }
     guard case .ready(let mine, let mineMarkdown)? = Self.prepare(path, local.data) else { return }
     var merged = (content: mine, markdown: mineMarkdown)
@@ -654,6 +692,24 @@ public actor BucketCloudStore: CloudStore {
     /// The `notes.md` of a meeting.
     var markdown: String?
     var etag: String
+    /// Top-level keys left out because they did not read (see `prepare`'s `salvaging`).
+    var dropped: Set<String> = []
+  }
+
+  /// `remote` with each key that was left out for not reading taken from this Mac's copy: a
+  /// field another tool wrote badly is not a change to bring in, and must not read as the field
+  /// having been removed there (a meeting's notes, a task list's categories).
+  private static func patched(_ remote: Remote, _ path: SyncPath, local: LocalFile?) -> Remote {
+    let decoder = JSONDecoder()
+    guard !remote.dropped.isEmpty, let local,
+      case .object(var fields)? = try? decoder.decode(JSONValue.self, from: remote.content),
+      case .object(let mine)? = try? decoder.decode(JSONValue.self, from: local.data)
+    else { return remote }
+    for key in remote.dropped { fields[key] = mine[key] }
+    guard let data = try? JSONEncoder().encode(JSONValue.object(fields)),
+      case .ready(let content, let markdown)? = prepare(path, data)
+    else { return remote }
+    return Remote(content: content, markdown: markdown, etag: remote.etag)
   }
 
   private enum Fetched {
@@ -663,7 +719,7 @@ public actor BucketCloudStore: CloudStore {
     /// A meeting that is not finished (see `Prepared.unfinished`). Not used, and looked at again
     /// next round.
     case unfinished
-    /// It does not unlock, or does not read as its type. Never written into the data folder.
+    /// It does not unlock, or nothing in it reads as its type. Never written into the data folder.
     case unreadable(etag: String)
   }
 
@@ -671,9 +727,13 @@ public actor BucketCloudStore: CloudStore {
     guard let (body, etag) = try await context.client.get(path.key) else { return .gone }
     var plain: Data? = body
     if let lock = context.lock { plain = lock.unlock(body, for: path.key) }
-    switch plain.flatMap({ Self.prepare(path, $0) }) {
+    guard let plain else { return .unreadable(etag: etag) }
+    // Junk in one entry (written by another tool) costs that entry only, as it would here.
+    let whole = Self.prepare(path, plain)
+    switch whole ?? Self.prepare(path, plain, salvaging: true) {
     case .ready(let content, let markdown)?:
-      return .ready(Remote(content: content, markdown: markdown, etag: etag))
+      let dropped = whole == nil ? Self.unreadableKeys(path, plain) : []
+      return .ready(Remote(content: content, markdown: markdown, etag: etag, dropped: dropped))
     case .unfinished?: return .unfinished
     case nil: return .unreadable(etag: etag)
     }
@@ -750,28 +810,44 @@ public actor BucketCloudStore: CloudStore {
     /// It reads as its type. `content` is that value written the way the data folder writes
     /// it; `markdown` is the `notes.md` of a meeting.
     case ready(content: Data, markdown: String?)
-    /// A meeting that is not finished: still being recorded or processed, or with a failure
-    /// (`status` failed, or ready with part of it failed). Its retry needs the audio, which only
-    /// the Mac that recorded it has, so it is not copied either way until it is fixed.
+    /// A meeting that is not copied (see `isCopied`), either way, until that changes.
     case unfinished
   }
 
   /// `data` read as the type of `path` and written again, so what is saved is always valid
   /// and in the data folder's own format. `nil` when it does not read.
-  private static func prepare(_ path: SyncPath, _ data: Data) -> Prepared? {
+  ///
+  /// With `salvaging`, a file that does not read whole keeps what can be read, as `FileLibrary`
+  /// does with its own damaged files: the entries that do not read are left out. A file from
+  /// which nothing (or only an empty value) can be saved does not read.
+  private static func prepare(_ path: SyncPath, _ data: Data, salvaging: Bool = false) -> Prepared? {
     guard !LibraryJSON.isBlank(data) else { return nil }
-    func again<Value: Codable>(_ type: Value.Type, _ change: (inout Value) -> Void = { _ in }) -> Prepared? {
-      guard var value = try? LibraryJSON.decode(type, from: data) else { return nil }
+    func again<Value: Codable & Equatable>(
+      _ type: Value.Type,
+      empty: Value,
+      salvage: (Data) -> Value?,
+      _ change: (inout Value) -> Void = { _ in }
+    ) -> Prepared? {
+      var value: Value
+      if let whole = try? LibraryJSON.decode(type, from: data) {
+        value = whole
+      } else if salvaging, let rescued = salvage(data), rescued != empty {
+        value = rescued
+      } else {
+        return nil
+      }
       change(&value)
       return (try? LibraryJSON.encode(value)).map { .ready(content: $0, markdown: nil) }
     }
     switch path {
     case .words:
-      return again([DictionaryWord].self)
+      return again([DictionaryWord].self, empty: []) {
+        LibraryJSON.salvageArray(DictionaryWord.self, from: $0)
+      }
     case .snippets:
-      return again([Snippet].self)
+      return again([Snippet].self, empty: []) { LibraryJSON.salvageArray(Snippet.self, from: $0) }
     case .tasks:
-      return again(TaskList.self) { list in
+      return again(TaskList.self, empty: TaskList(), salvage: LibraryJSON.salvageTaskList(from:)) { list in
         // Two Macs may each have done half: a task can end up in a category the other removed.
         // It goes where removing a category sends its tasks.
         let home = list.defaultCategory
@@ -780,12 +856,36 @@ public actor BucketCloudStore: CloudStore {
         }
       }
     case .meeting(let id):
-      guard var meeting = try? LibraryJSON.decode(Meeting.self, from: data) else { return nil }
+      let whole = try? LibraryJSON.decode(Meeting.self, from: data)
+      guard var meeting = whole ?? (salvaging ? LibraryJSON.salvageObject(Meeting.self, from: data) : nil)
+      else { return nil }
       // The folder's name is the meeting's id, whatever the file says.
       meeting.id = id
-      guard meeting.status == .ready, meeting.failure == nil else { return .unfinished }
+      guard isCopied(meeting) else { return .unfinished }
       return (try? LibraryJSON.encode(meeting)).map { .ready(content: $0, markdown: meeting.markdown()) }
     }
+  }
+
+  /// The top-level keys of a damaged `data` that salvaging it leaves out or replaces with a
+  /// default: whole keys of a meeting, and a task list's categories. (Entries of a list that do
+  /// not read are simply left out.)
+  private static func unreadableKeys(_ path: SyncPath, _ data: Data) -> Set<String> {
+    switch path {
+    case .words, .snippets:
+      return []
+    case .tasks:
+      let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+      let categories = object?["categories"] as? [String]
+      return categories.map { !$0.isEmpty } == true ? [] : ["categories"]
+    case .meeting:
+      return LibraryJSON.salvageObjectKeys(Meeting.self, from: data)?.dropped ?? []
+    }
+  }
+
+  /// Whether a meeting is copied: see `Meeting.isSettled`. A meeting that still needs this
+  /// Mac's audio is held back, so a retry on another Mac can never clear its failure everywhere.
+  private static func isCopied(_ meeting: Meeting) -> Bool {
+    meeting.isSettled
   }
 
   /// The three-way merge of two versions of `path`, as JSON. `nil` when one does not read as JSON.

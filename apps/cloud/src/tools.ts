@@ -1,7 +1,21 @@
 // The tools an AI tool can call. Names and arguments follow the local `spaces mcp` tools
 // (docs/agents.md) where they overlap. All read, except tasks_add, which adds a staged task.
 
-import { DAY, loadMeetings, loadTasks, Plain, saveTasks, type Meeting, type Task } from "./bucket.ts";
+import {
+  characters,
+  findMeeting,
+  hasBrokenCharacter,
+  isTaskDay,
+  loadMeetings,
+  loadTasks,
+  MOST_TASKS,
+  oneLine,
+  Plain,
+  saveTasks,
+  TEXT_LIMIT,
+  type Meeting,
+  type Task,
+} from "./bucket.ts";
 
 interface Param {
   type: "string" | "integer";
@@ -105,7 +119,7 @@ const TOOLS: Tool[] = [
     params: { meeting: { type: "string", description: MEETING_HELP, required: true, limit: 200 } },
     readOnly: true,
     run: async (bucket, args) => {
-      const meeting = pick(await loadMeetings(bucket), args.string("meeting")!);
+      const meeting = await findMeeting(bucket, args.string("meeting")!);
       return {
         id: meeting.id,
         title: meeting.title,
@@ -145,7 +159,7 @@ const TOOLS: Tool[] = [
     },
     readOnly: true,
     run: async (bucket, args) => {
-      const meeting = pick(await loadMeetings(bucket), args.string("meeting")!);
+      const meeting = await findMeeting(bucket, args.string("meeting")!);
       const from = seconds(args.string("from"), "from") ?? 0;
       const to = seconds(args.string("to"), "to") ?? Infinity;
       const inRange = meeting.segments.filter((segment) => segment.end > from && segment.start < to);
@@ -193,22 +207,30 @@ const TOOLS: Tool[] = [
       "category unless given; tasks_list shows them all). The task is staged: the user sees it in the Tasks " +
       "tab of the Spaces app, once the Mac has copied it in, and adds or rejects it. Returns the new task.",
     params: {
-      text: { type: "string", description: "What needs to be done, on one line.", required: true, limit: 500 },
+      text: { type: "string", description: `What needs to be done, on one line, at most ${TEXT_LIMIT} characters.`, required: true, limit: 2_000 },
       day: { type: "string", description: "The day the task is for, as YYYY-MM-DD.", limit: 10 },
       category: { type: "string", description: "The category. It must exist already: see tasks_list.", limit: 100 },
     },
     readOnly: false,
     run: async (bucket, args) => {
-      const text = oneLine(args.string("text")!);
-      if (!text) throw new Plain("Give the task's text.");
+      const given = args.string("text")!;
+      const wanted = args.string("category");
+      if (hasBrokenCharacter(given) || (wanted !== undefined && hasBrokenCharacter(wanted))) {
+        throw new Plain("The text holds a broken character (half of a character pair). Send it again as plain text.");
+      }
+      const text = oneLine(given);
+      if (!text) throw new Plain("Write what the task is.");
+      if (characters(text) > TEXT_LIMIT) throw new Plain(`A task can be at most ${TEXT_LIMIT} characters.`);
       const day = dayArgument(args.string("day"));
       for (let attempt = 0; attempt < 5; attempt++) {
         const file = await loadTasks(bucket);
-        const wanted = args.string("category");
+        if (file.tasks.length >= MOST_TASKS) {
+          throw new Plain(`There are already ${MOST_TASKS} tasks, the most Spaces keeps. The user needs to delete some old ones first.`);
+        }
         const category =
           wanted === undefined
             ? file.categories[0]
-            : file.categories.find((name) => name.toLowerCase() === wanted.trim().toLowerCase());
+            : file.categories.find((name) => name.toLowerCase() === oneLine(wanted).toLowerCase());
         if (category === undefined) {
           throw new Plain(
             wanted === undefined
@@ -338,20 +360,6 @@ class Args {
 
 // MARK: - Helpers
 
-/** Finds a meeting by full ID, by the start of its ID (4 or more characters), or "latest". */
-function pick(meetings: Meeting[], wanted: string): Meeting {
-  const key = wanted.trim().toUpperCase();
-  if (meetings.length === 0) throw new Plain("There are no meetings in your bucket yet.");
-  if (key === "LATEST") return meetings[0]!;
-  const exact = meetings.find((meeting) => meeting.id === key);
-  if (exact) return exact;
-  if (key.length < 4) throw new Plain('Give at least the first 4 characters of the meeting\'s ID, or "latest".');
-  const found = meetings.filter((meeting) => meeting.id.startsWith(key));
-  if (found.length === 1) return found[0]!;
-  if (found.length === 0) throw new Plain(`No meeting has an ID that starts with "${key.slice(0, 40)}".`);
-  throw new Plain(`${found.length} meetings have an ID that starts with "${key}". Give more of the ID.`);
-}
-
 function searchMeeting(meeting: Meeting, needle: string): Record<string, unknown>[] {
   const matches: Record<string, unknown>[] = [];
   const look = (where: string, text: string) => {
@@ -422,7 +430,7 @@ function moment(text: string, name: string): number {
   if (value === "yesterday") return midnight - 86_400_000;
   const age = /^(\d+)([hdw])$/.exec(value);
   if (age) return Date.now() - Number(age[1]) * { h: 3_600_000, d: 86_400_000, w: 604_800_000 }[age[2] as "h" | "d" | "w"];
-  const parsed = Date.parse(DAY.test(value) ? `${value}T00:00:00Z` : text.trim());
+  const parsed = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : text.trim());
   if (Number.isNaN(parsed)) throw new Plain(`"${name}" is not a date. ${DATE_HELP}`);
   return parsed;
 }
@@ -431,15 +439,10 @@ function moment(text: string, name: string): number {
 function dayArgument(text: string | undefined): string {
   if (text === undefined) return new Date().toISOString().slice(0, 10);
   const value = text.trim();
-  if (!DAY.test(value) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) {
-    throw new Plain('"day" must be a date written YYYY-MM-DD, such as 2026-11-18.');
+  if (!isTaskDay(value)) {
+    throw new Plain('"day" must be a real date written YYYY-MM-DD, such as 2026-11-18, in the years 1583 to 9999.');
   }
   return value;
-}
-
-/** Line breaks and invisible control characters become spaces. */
-function oneLine(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/ {2,}/g, " ").trim();
 }
 
 function showTask(task: Task): Record<string, unknown> {

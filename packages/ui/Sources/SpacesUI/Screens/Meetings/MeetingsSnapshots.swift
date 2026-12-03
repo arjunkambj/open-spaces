@@ -73,6 +73,10 @@ enum MeetingsSnapshots {
       SnapshotCase("meeting-delete", model: { model() }) {
         screen(sync, preset: MeetingsPreset(confirmsDelete: true))
       },
+      // Deleting a shared meeting takes its page down too.
+      SnapshotCase("meeting-delete-shared", model: { model(server: true, shared: true) }) {
+        screen(sync, preset: MeetingsPreset(confirmsDelete: true))
+      },
       SnapshotCase("meeting-long", model: { model(MeetingSamples.many) }) {
         screen(MeetingSamples.longID)
       },

@@ -84,7 +84,9 @@ export interface Meeting {
   segments: Segment[];
 }
 
-const MEETING_KEY = /^meetings\/([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\/meeting\.json$/;
+/** A meeting's file, spelled exactly as the Mac writes it (an upper-case UUID). */
+const MEETING_KEY = /^meetings\/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\/meeting\.json$/;
+const UUID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
 
 /**
  * Most meetings read for one request. Each file is one read, and Cloudflare's free plan allows
@@ -92,10 +94,15 @@ const MEETING_KEY = /^meetings\/([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0
  */
 export const MEETING_LIMIT = 900;
 
-/** Every finished meeting in the bucket that can be read, newest first. Unreadable files are skipped. */
-export async function loadMeetings(bucket: R2Bucket): Promise<Meeting[]> {
-  await requireReadable(bucket);
-  const files: { key: string; id: string; uploaded: number }[] = [];
+interface MeetingFile {
+  key: string;
+  id: string;
+  uploaded: number;
+}
+
+/** The meeting files in the bucket, most recently copied first. Lists names only; reads no file. */
+async function meetingFiles(bucket: R2Bucket): Promise<MeetingFile[]> {
+  const files: MeetingFile[] = [];
   let cursor: string | undefined;
   do {
     const page = await bucket.list({ prefix: "meetings/", ...(cursor ? { cursor } : {}) });
@@ -105,24 +112,55 @@ export async function loadMeetings(bucket: R2Bucket): Promise<Meeting[]> {
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  files.sort((a, b) => b.uploaded - a.uploaded);
+  return files.sort((a, b) => b.uploaded - a.uploaded);
+}
 
+/** Every finished meeting in the bucket that can be read, newest first. Unreadable files are skipped. */
+export async function loadMeetings(bucket: R2Bucket): Promise<Meeting[]> {
+  await requireReadable(bucket);
   const meetings: Meeting[] = [];
-  const chosen = files.slice(0, MEETING_LIMIT);
+  const chosen = (await meetingFiles(bucket)).slice(0, MEETING_LIMIT);
   for (let i = 0; i < chosen.length; i += 50) {
-    const batch = await Promise.all(
-      chosen.slice(i, i + 50).map(async (file) => {
-        try {
-          const found = await readJSON(bucket, file.key);
-          return found ? toMeeting(file.id, found.value) : null;
-        } catch {
-          return null;
-        }
-      }),
-    );
+    const batch = await Promise.all(chosen.slice(i, i + 50).map((file) => readMeeting(bucket, file.id)));
     for (const meeting of batch) if (meeting) meetings.push(meeting);
   }
   return meetings.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+}
+
+/**
+ * Finds one meeting by its full ID (one read), the first 4 or more characters of its ID (a
+ * listing, then one read), or "latest" (reads them all). Throws a plain error when there is none.
+ */
+export async function findMeeting(bucket: R2Bucket, wanted: string): Promise<Meeting> {
+  const key = wanted.trim().toUpperCase();
+  if (key === "LATEST") {
+    const meetings = await loadMeetings(bucket);
+    if (meetings.length === 0) throw new Plain("There are no meetings in your bucket yet.");
+    return meetings[0]!;
+  }
+  await requireReadable(bucket);
+  let id = key;
+  if (!UUID.test(key)) {
+    if (key.length < 4) throw new Plain('Give at least the first 4 characters of the meeting\'s ID, or "latest".');
+    const found = (await meetingFiles(bucket)).filter((file) => file.id.startsWith(key));
+    if (found.length === 0) throw new Plain(`No meeting has an ID that starts with "${key.slice(0, 40)}".`);
+    if (found.length > 1) throw new Plain(`${found.length} meetings have an ID that starts with "${key}". Give more of the ID.`);
+    id = found[0]!.id;
+  }
+  const meeting = await readMeeting(bucket, id);
+  if (meeting === undefined) throw new Plain(`No meeting has the ID ${id}.`);
+  if (meeting === null) throw new Plain(`The meeting ${id} in your bucket could not be read.`);
+  return meeting;
+}
+
+/** One meeting. `undefined` when there is no such file, `null` when it cannot be read. */
+async function readMeeting(bucket: R2Bucket, id: string): Promise<Meeting | null | undefined> {
+  try {
+    const found = await readJSON(bucket, `meetings/${id}/meeting.json`);
+    return found ? toMeeting(id, found.value) : undefined;
+  } catch {
+    return null;
+  }
 }
 
 /** Checks one `meeting.json` against docs/data-format.md. `null` when it does not fit. */
@@ -208,49 +246,135 @@ export interface TaskFile {
   etag: string | null;
 }
 
+// The rules below copy the Mac's (packages/domain/Sources/SpacesDomain/Tasks.swift). A file the
+// Mac cannot read would hide every task, so the Worker writes nothing that breaks one of them.
+
 const DEFAULT_CATEGORIES = ["General", "Gooseworks"];
-export const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** The most tasks the list holds, and the most characters in a task's text (`TaskList`). */
+export const MOST_TASKS = 5_000;
+export const TEXT_LIMIT = 500;
+const DAY_FORM = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MOMENT = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ]([01]\d|2[0-3]):[0-5]\d(?::(?:[0-5]\d|60)(?:[.,]\d+)?)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):?(?:[0-5]\d)?)?)?$/;
+
+/**
+ * A day written `yyyy-MM-dd` that the Mac reads as a day. Years 1583 to 9999 only: the Mac's
+ * calendar skips 10 days of October 1582 and counts years before 1 differently.
+ */
+export function isTaskDay(text: string): boolean {
+  const parts = DAY_FORM.exec(text);
+  if (!parts) return false;
+  const [year, month, day] = [Number(parts[1]), Number(parts[2]), Number(parts[3])];
+  if (year < 1583) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/**
+ * One line, as the Mac makes it: control characters, line and paragraph breaks, and the
+ * invisible marks that turn text direction around become spaces; runs of white space become
+ * one space; the ends are trimmed.
+ */
+export function oneLine(text: string): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ")
+    .split(/[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/)
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Characters as a person counts them (and as the Mac counts them for its limits). */
+export function characters(text: string): number {
+  let count = 0;
+  for (const _ of new Intl.Segmenter("en", { granularity: "grapheme" }).segment(text)) count++;
+  return count;
+}
+
+/** Text that holds half of a character pair (a lone surrogate). The Mac cannot read such JSON. */
+export function hasBrokenCharacter(text: string): boolean {
+  return /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
+}
 
 /** Reads tasks.json. Throws a plain error when it is not in the form docs/data-format.md describes. */
 export async function loadTasks(bucket: R2Bucket): Promise<TaskFile> {
   await requireReadable(bucket);
   const found = await readJSON(bucket, "tasks.json");
   if (!found) return { raw: {}, categories: [...DEFAULT_CATEGORIES], tasks: [], etag: null };
-  const broken = new Plain("The file tasks.json in your bucket is not in the form Spaces writes, so it was left alone.");
   const raw = found.value;
-  if (!isObject(raw)) throw broken;
-  if (raw.categories !== undefined && !(Array.isArray(raw.categories) && raw.categories.every((c) => typeof c === "string"))) {
-    throw broken;
+  if (!isTaskFile(raw)) {
+    throw new Plain("The file tasks.json in your bucket is not in the form Spaces writes, so it was left alone.");
   }
-  if (raw.tasks !== undefined && !Array.isArray(raw.tasks)) throw broken;
   const categories = (raw.categories as string[] | undefined) ?? [...DEFAULT_CATEGORIES];
-  const tasks = ((raw.tasks as unknown[] | undefined) ?? []).map((task) => {
-    if (!isTask(task)) throw broken;
-    return task;
-  });
-  return { raw, categories, tasks, etag: found.etag };
+  return { raw, categories, tasks: (raw.tasks as Task[] | undefined) ?? [], etag: found.etag };
 }
 
-function isTask(task: unknown): task is Task {
+/** Whether the Mac can read `raw` as its task list. */
+function isTaskFile(raw: unknown): raw is Record<string, unknown> {
+  if (!isObject(raw) || !wellFormed(raw)) return false;
+  const categories = raw.categories;
+  if (categories !== undefined) {
+    if (!Array.isArray(categories) || categories.length === 0) return false;
+    if (!categories.every((name) => typeof name === "string")) return false;
+  }
+  const names = (categories as string[] | undefined) ?? DEFAULT_CATEGORIES;
+  if (raw.tasks === undefined) return true;
+  return Array.isArray(raw.tasks) && raw.tasks.every((task) => isTask(task, names));
+}
+
+/** Whether the Mac can read `task` (Swift's `DailyTask`), in a list with these categories. */
+function isTask(task: unknown, categories: string[]): task is Task {
+  if (!isObject(task)) return false;
+  const optional = (key: string, check: (value: unknown) => boolean) =>
+    task[key] === undefined || task[key] === null || check(task[key]);
+  const isUUID = (value: unknown) => typeof value === "string" && UUID.test(value);
   return (
-    isObject(task) &&
-    typeof task.id === "string" &&
+    isUUID(task.id) &&
     typeof task.text === "string" &&
     typeof task.day === "string" &&
-    DAY.test(task.day) &&
+    isTaskDay(task.day) &&
     typeof task.category === "string" &&
+    categories.includes(task.category) &&
     typeof task.createdAt === "string" &&
+    isMoment(task.createdAt) &&
     (task.status === "staged" || task.status === "open" || task.status === "done") &&
-    (task.addedBy === "me" || task.addedBy === "agent")
+    (task.addedBy === "me" || task.addedBy === "agent") &&
+    optional("agent", (value) => typeof value === "string") &&
+    optional("rank", (value) => Number.isSafeInteger(value)) &&
+    optional("repeats", (value) => value === "daily" || value === "weekdays" || value === "weekly") &&
+    optional("repeatedAs", isUUID) &&
+    optional("notes", (value) => typeof value === "string") &&
+    optional("meeting", isUUID)
   );
+}
+
+/** A date or date-time in the forms the Mac reads (docs/data-format.md). */
+function isMoment(text: string): boolean {
+  const parts = MOMENT.exec(text);
+  if (!parts) return false;
+  const [year, month, day] = [Number(parts[1]), Number(parts[2]), Number(parts[3])];
+  const date = new Date(Date.UTC(2000, month - 1, day));
+  date.setUTCFullYear(year);
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** No string anywhere in `value`, keys included, holds a lone surrogate. */
+function wellFormed(value: unknown): boolean {
+  if (typeof value === "string") return !hasBrokenCharacter(value);
+  if (Array.isArray(value)) return value.every(wellFormed);
+  if (isObject(value)) return Object.entries(value).every(([key, item]) => !hasBrokenCharacter(key) && wellFormed(item));
+  return true;
 }
 
 /**
  * Saves tasks.json, but only if nobody wrote it since it was read (`file.etag`). Returns false
- * when somebody did, so the caller can read it again and retry.
+ * when somebody did, so the caller can read it again and retry. Throws a plain error, and
+ * writes nothing, when the new list breaks one of the Mac's rules.
  */
 export async function saveTasks(bucket: R2Bucket, file: TaskFile, tasks: unknown[]): Promise<boolean> {
-  const body = pretty({ ...file.raw, categories: file.categories, tasks });
+  const content = { ...file.raw, categories: file.categories, tasks };
+  if (tasks.length > MOST_TASKS || !isTaskFile(content)) {
+    throw new Plain("The task could not be added: the task list would no longer be one Spaces can read.");
+  }
+  const body = pretty(content);
   const onlyIf: R2Conditional | Headers = file.etag
     ? { etagMatches: file.etag }
     : new Headers({ "If-None-Match": "*" });

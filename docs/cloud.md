@@ -17,7 +17,7 @@ This is off by default. You turn it on in Settings, under Cloud.
 - Daily tasks (`tasks.json`)
 - Finished meetings, with their transcript and notes (`meetings/<ID>/meeting.json`)
 
-A meeting that is still recording or processing is copied once it is finished. A meeting whose transcript failed, in full or in part, stays on the Mac that recorded it until you try it again there and it works: only that Mac has its audio.
+A meeting that is still recording or processing is copied once it is finished. A meeting whose transcript failed, in full or in part, stays on the Mac that recorded it until you try it again there and it works: only that Mac has its audio. A meeting whose notes failed, or whose last part was lost when the app closed, is copied as it is.
 
 ## What is never copied
 
@@ -127,7 +127,7 @@ The files the app keeps for syncing are described in [data-format.md](data-forma
 
 This part needs a Cloudflare R2 bucket. It is a second, separate switch. You can use sync without it.
 
-You can put a small server on your own Cloudflare account. It is a Cloudflare Worker, which is a small program that Cloudflare runs for you. It reads the same bucket your Mac copies to. Spaces still runs no server of its own. This one is yours, on your account, and Cloudflare's free plan is enough.
+You can put a small server on your own Cloudflare account. It is a Cloudflare Worker, which is a small program that Cloudflare runs for you. It reads the same bucket your Mac copies to. Spaces still runs no server of its own. This one is yours, on your account. Cloudflare's free plan is enough for share links and a small library. With many long meetings, AI tools that list or search them may need Cloudflare's paid Workers plan, because the server reads every meeting to answer.
 
 It adds two things:
 
@@ -175,7 +175,7 @@ The header is a little safer, because addresses end up in logs and histories mor
 ### Keep it safe
 
 - **The password opens your meetings.** Anyone with the server address and the password can read every meeting, transcript and daily task in the bucket. Treat the address with the password in it like a password. Don't paste it into chats or documents.
-- **If it leaks,** press "Set up server" in Spaces to make a new password, paste it as the `SPACES_TOKEN` secret in Cloudflare, then enter the server's address in Spaces again. The old password stops working as soon as the secret changes.
+- **If it leaks,** press "Disconnect server" in Spaces, then "Set up server" to make a new password. Paste it as the `SPACES_TOKEN` secret in Cloudflare (in its dashboard, or with `wrangler secret put SPACES_TOKEN`), then enter the server's address in Spaces again. The old password stops working as soon as the secret changes.
 - **A locked bucket can't be read remotely.** AI tools get a message that the data is locked. Share links still work.
 - **A share link is public.** Anyone who has it can read that page. Stop sharing to close it.
 - **An AI tool can't change your library.** It can read meetings and tasks and suggest a task. A suggested task waits for your OK.

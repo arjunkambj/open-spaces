@@ -5,7 +5,9 @@ The Spaces app can keep a copy of your library in a storage bucket you own (see 
 - **AI tools while your Mac is off.** Claude.ai, ChatGPT, Claude Code or an AI app on your phone can read your meetings and daily tasks, and suggest a task.
 - **Share links.** When you share a meeting from the app, anyone with the link can read its notes on a plain web page. Never the transcript or the audio.
 
-It is your server, on your account, with your bucket. There is no Spaces company server in between, and it sends nothing anywhere else. Cloudflare's free plan is enough.
+It is your server, on your account, with your bucket. There is no Spaces company server in between, and it sends nothing anywhere else.
+
+Cloudflare's free Workers plan works for a small library. It gives each request only a little computer time, though, and listing or searching reads every meeting. With many long meetings, `meetings_list` and `meetings_search` may fail on the free plan and need Cloudflare's paid Workers plan. Opening one meeting by its full ID, share pages and tasks stay light.
 
 It is one Cloudflare Worker (a small program Cloudflare runs for you) with no outside libraries. The code is in [`src/`](src).
 
@@ -103,11 +105,11 @@ A meeting can be named by its full ID, the first 4 or more characters of it, or 
 
 A task added here is saved in the bucket. It shows up in the app the next time your Mac copies (within about 5 minutes while the app is open), as a suggestion from "Remote".
 
-The server reads at most the 900 most recently copied meetings per request, because Cloudflare limits how many files one request may read.
+Listing, searching and `latest` read at most the 900 most recently copied meetings per request, because Cloudflare limits how many files one request may read. A meeting named by its full ID is read on its own, in one step.
 
 ## Safety
 
-- **The password opens your meetings.** Anyone with it can read every meeting, transcript and daily task in the bucket, and suggest tasks. Do not paste the address with the password into chats or documents. If it leaks, set a new one with `npx wrangler secret put SPACES_TOKEN` (or in the Cloudflare dashboard); the old one stops working at once. Then use "Set up server" in the Spaces app again to save the new password.
+- **The password opens your meetings.** Anyone with it can read every meeting, transcript and daily task in the bucket, and suggest tasks. Do not paste the address with the password into chats or documents. If it leaks, make a new one: in the Spaces app, open Settings > Cloud, press "Disconnect server", then "Set up server" again. Then put the new password on Cloudflare with `npx wrangler secret put SPACES_TOKEN` (or in the Cloudflare dashboard, under the Worker's settings). The old one stops working at once, so update the address in your AI tools too. Then use "Set up server" in the Spaces app again to save the new password.
 - **What an AI tool cannot do here.** It cannot change or delete a meeting, tick off or remove a task, approve a task, or touch your settings or keys. Your settings, API keys, dictation history and audio are never in the bucket.
 - **Locked buckets stay locked.** If you set a passphrase in the app, the files in the bucket are locked before they leave your Mac. This server never has the passphrase and never tries to open them, so AI tools get the message "Your Spaces data in this bucket is locked with your passphrase, so remote tools can't read it." Share links still work, because a shared meeting is saved unlocked on purpose.
 - **Share pages show notes only.** The title, time, summary, key points, decisions, action items and your own notes. Never the transcript or the audio. Each link has its own long random name, and turning sharing off in the app deletes the file, so the link stops working. Share pages tell search engines not to list them, run no scripts and load nothing from other sites.

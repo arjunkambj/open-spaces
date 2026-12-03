@@ -404,6 +404,27 @@ public final class AppModel {
     await refresh([.meetings])
   }
 
+  /// Deletes a meeting from the library. A shared meeting's page is taken down first, so its
+  /// link stops working at once. When the page cannot be taken down (no connection, no server),
+  /// the meeting is deleted all the same, `errorMessage` says so, and the next sync removes the
+  /// page. Throws `SpacesError` when the meeting itself could not be deleted.
+  public func deleteMeeting(_ id: Meeting.ID) async throws {
+    var pageLeft = false
+    if (try? await library.meeting(id))?.share != nil {
+      do {
+        try await cloud.stopSharing(id)
+      } catch {
+        pageLeft = true
+      }
+    }
+    try await library.deleteMeeting(id)
+    if pageLeft { errorMessage = Self.sharedPageLeft }
+  }
+
+  static let sharedPageLeft =
+    "The meeting is deleted, but its shared page could not be taken down yet. Spaces will remove "
+    + "it the next time it syncs."
+
   /// The link of a shared meeting's page, or `nil` when it is not shared or no server is connected.
   public func shareLink(for meeting: Meeting) -> URL? {
     guard let token = meeting.share?.token, let server = cloudServer else { return nil }

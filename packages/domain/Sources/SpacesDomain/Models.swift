@@ -943,6 +943,25 @@ public struct Meeting: Codable, Sendable, Identifiable, Hashable {
   }
 }
 
+extension Meeting {
+  /// The `failure` of a meeting whose last part was lost for good when the app closed during
+  /// the recording. Nothing can bring it back, so the meeting is settled as it is.
+  public static let partLostFailure =
+    "The app closed while this meeting was being recorded. The last part could not be saved."
+  /// How the `failure` of a meeting whose notes could not be written starts; the reason
+  /// follows. Trying again writes the notes from the transcript, with no audio.
+  public static let notesFailurePrefix = "The notes could not be written."
+
+  /// Whether the meeting is finished and needs nothing that only the Mac that recorded it
+  /// has: it is ready, and has no failure, or one that trying again fixes without audio (or
+  /// that cannot be fixed). Only such a meeting is copied to cloud storage or shared.
+  public var isSettled: Bool {
+    guard status == .ready else { return false }
+    guard let failure else { return true }
+    return failure == Meeting.partLostFailure || failure.hasPrefix(Meeting.notesFailurePrefix)
+  }
+}
+
 /// A meeting's notes published as a read-only page on the user's own Spaces server.
 public struct MeetingShare: Codable, Sendable, Hashable {
   /// The secret part of the link, 32 letters, digits, `-` or `_`. The page is

@@ -326,7 +326,7 @@ enum ServerCopy {
 
   static let setupSubtitle =
     "It runs on your own Cloudflare account and reads the same R2 bucket as this Mac. "
-    + "Cloudflare's free plan is enough."
+    + "Cloudflare's free plan covers share links and a small library."
   static let passwordNote =
     "Paste it as SPACES_TOKEN when Cloudflare asks, and keep a copy somewhere safe. "
     + "Set up the server already? Put its password here instead."

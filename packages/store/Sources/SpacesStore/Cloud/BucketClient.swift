@@ -137,17 +137,13 @@ struct BucketClient: Sendable {
     return try etag(of: response)
   }
 
-  /// Deletes the object. With `ifMatch`, asks the service to delete it only while it still has
-  /// that tag; a service that keeps that condition and finds another tag answers 412, and this
-  /// returns false. An object that is not there is not an error.
-  @discardableResult
-  func delete(_ key: String, ifMatch tag: String? = nil) async throws -> Bool {
-    let headers = tag.map { ["if-match": ETag.tidy($0)] } ?? [:]
-    let (status, body, _) = try await send("DELETE", key: key, headers: headers)
-    if status == 412 { return false }
-    if status == 404, ServiceError(parsing: body)?.code != "NoSuchBucket" { return true }
+  /// Deletes the object. An object that is not there is not an error. It takes no condition:
+  /// not every service keeps one on a delete, and some refuse the request. Look at the tag with
+  /// `head` right before, where that matters.
+  func delete(_ key: String) async throws {
+    let (status, body, _) = try await send("DELETE", key: key)
+    if status == 404, ServiceError(parsing: body)?.code != "NoSuchBucket" { return }
     guard status == 200 || status == 204 else { throw failure(status: status, body: body) }
-    return true
   }
 
   // MARK: Requests

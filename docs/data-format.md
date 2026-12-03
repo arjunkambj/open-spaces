@@ -706,14 +706,16 @@ even in a locked bucket, because you chose to share it and the server has no pas
 the notes only: never the transcript or the audio.
 
 ```json
-{"actionItems":[{"done":false,"owner":"Sam","text":"Send the plan"}],"decisions":[],"endedAt":"2026-11-16T15:31:00Z","format":1,"keyPoints":[],"sharedAt":"2026-11-16T16:00:00Z","startedAt":"2026-11-16T15:00:00Z","summary":"The launch is on track.","title":"Weekly product sync","userNotes":"Follow up next week."}
+{"actionItems":[{"done":false,"owner":"Sam","text":"Send the plan"}],"decisions":[],"endedAt":"2026-11-16T15:31:00Z","format":1,"keyPoints":[],"meeting":"6F1C2D3E-0A4B-4C5D-8E9F-1A2B3C4D5E6F","sharedAt":"2026-11-16T16:00:00Z","startedAt":"2026-11-16T15:00:00Z","summary":"The launch is on track.","title":"Weekly product sync","userNotes":"Follow up next week."}
 ```
 
 - `format` is `1`.
+- `meeting` is the ID of the meeting it was made from.
 - `endedAt` and an action item's `owner` are left out when there are none.
 - Keys are sorted, like the other files.
-- Stopping the share deletes the file. Each copy round also deletes files in `shared/` that no
-  meeting names, once they are more than an hour old.
+- Stopping the share deletes the file, and so does deleting the meeting in the app. Each copy
+  round also deletes a file in `shared/` once it is more than an hour old, no meeting on this Mac
+  names its token, and its meeting is gone from this Mac and from the bucket.
 
 `spaces.json` is always plain, even when the rest is locked:
 

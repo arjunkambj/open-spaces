@@ -70,6 +70,9 @@ enum SpacesServer {
     }
 
     var format = 1
+    /// The meeting the page shows, so a page whose meeting is still around somewhere is never
+    /// taken for a leftover. The server does not show it.
+    var meeting: UUID
     var title: String
     var startedAt: Date
     var endedAt: Date?
@@ -81,6 +84,7 @@ enum SpacesServer {
     var sharedAt: Date
 
     init(_ meeting: Meeting, sharedAt: Date) {
+      self.meeting = meeting.id
       title = meeting.title
       startedAt = meeting.startedAt
       endedAt = meeting.endedAt
