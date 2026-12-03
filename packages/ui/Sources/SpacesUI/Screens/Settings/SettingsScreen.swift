@@ -70,6 +70,23 @@ public struct SettingsScreen: View {
         default: break
         }
       }
+      .modal(isPresented: isShowing(.connectCloud)) {
+        CloudConnectDialog(preview: preview) { dialog = nil }
+      }
+      .dialog(
+        isPresented: isShowing(.disconnectCloud),
+        title: CloudCopy.disconnectTitle,
+        subtitle: CloudCopy.disconnectWarning(locked: model.settings.cloud?.locked ?? false)
+      ) {
+        EmptyView()
+      } footer: {
+        Button("Cancel") { dialog = nil }.buttonStyle(.spaces()).keyboardShortcut(.defaultAction)
+        Button("Disconnect") {
+          dialog = nil
+          model.run { try await $0.disconnectCloud() }
+        }
+        .buttonStyle(.spaces(.destructive))
+      }
       .modal(isPresented: isShowingProviderKey) {
         ProviderKeyDialog(provider: dialogProvider) { dialog = nil }
       }
@@ -224,6 +241,7 @@ public struct SettingsScreen: View {
     case .openAI: OpenAISettings(dialog: $dialog)
     case .agents: AgentSettings()
     case .privacy: PrivacySettings(dialog: $dialog)
+    case .cloud: CloudStorageSettings(dialog: $dialog)
     case .permissions: PermissionSettings()
     case .about: AboutSettings()
     }
@@ -233,6 +251,7 @@ public struct SettingsScreen: View {
 /// The dialogs the settings screen can show over itself.
 enum SettingsDialog: Hashable, Sendable {
   case apiKey, removeKey, deleteHistory
+  case connectCloud, disconnectCloud
   /// The key of another company (Anthropic, xAI, Google).
   case providerKey(AIProvider)
   case removeProviderKey(AIProvider)
@@ -247,4 +266,8 @@ struct SettingsPreview {
   var keyDraft = ""
   /// The error under the key field.
   var keyError: String?
+  /// What is already typed into the cloud storage dialog.
+  var cloudDraft = CloudDraft()
+  /// Why connecting the cloud storage failed, shown in its dialog.
+  var cloudError: String?
 }

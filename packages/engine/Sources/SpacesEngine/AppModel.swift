@@ -46,6 +46,8 @@ public final class AppModel {
   public struct Dependencies {
     public var library: any Library
     public var secrets: any SecretStore
+    /// The user's own cloud storage, which keeps a copy of the library for their other Macs.
+    public var cloud: any CloudStore
     public var capture: any AudioCapture
     public var transcriber: any Transcriber
     /// Writes dictated words while the person is still speaking, when the chosen model can.
@@ -66,6 +68,7 @@ public final class AppModel {
     public init(
       library: any Library,
       secrets: any SecretStore,
+      cloud: any CloudStore,
       capture: any AudioCapture,
       transcriber: any Transcriber,
       liveTranscriber: (any LiveTranscriber)? = nil,
@@ -79,6 +82,7 @@ public final class AppModel {
     ) {
       self.library = library
       self.secrets = secrets
+      self.cloud = cloud
       self.capture = capture
       self.transcriber = transcriber
       self.liveTranscriber = liveTranscriber
@@ -95,6 +99,7 @@ public final class AppModel {
   // Services
   public let library: any Library
   public let secrets: any SecretStore
+  public let cloud: any CloudStore
   public let capture: any AudioCapture
   public let permissions: any Permissions
   /// The calls on the calendar. `nil` where there is no calendar.
@@ -126,6 +131,11 @@ public final class AppModel {
   public private(set) var isLoaded = false
   /// The most recent error from `run`, for screens to show. Set to `nil` to dismiss.
   public var errorMessage: String?
+  /// How the copy in the user's cloud storage is doing. `.off` while none is connected.
+  /// A round that fails in the background shows here, not in `errorMessage`.
+  public var cloudSync: CloudSyncState { cloudSchedule.state }
+
+  private let cloudSchedule: CloudSchedule
 
   @ObservationIgnored private var observer: Task<Void, Never>?
   /// Looks again in a while while an agent is connected: a server that is stopped without
@@ -143,10 +153,15 @@ public final class AppModel {
   /// What the host was last told about "open at login" by a change made here, until that
   /// change is known to be stored.
   @ObservationIgnored private var launchAtLoginTold: Bool?
+  /// The finished meetings when the library last said meetings changed, to tell a change that
+  /// is copied from one that is not.
+  @ObservationIgnored private var finishedMeetings: [Meeting] = []
 
   public init(_ dependencies: Dependencies) {
     library = dependencies.library
     secrets = dependencies.secrets
+    cloud = dependencies.cloud
+    cloudSchedule = CloudSchedule(cloud: dependencies.cloud)
     capture = dependencies.capture
     permissions = dependencies.permissions
     calendar = dependencies.calendar
@@ -189,12 +204,15 @@ public final class AppModel {
       observer = Task { [weak self] in
         for await change in stream {
           await self?.refresh([change])
+          self?.noteCloudChange(change)
         }
       }
     }
     await refresh(Set(LibraryChange.allCases))
     await refreshKeyState()
     isLoaded = true
+    finishedMeetings = finishedMeetingList
+    followCloudSetting()
     if firstLoad { await dictation.recoverUnfinished() }
   }
 
@@ -317,11 +335,62 @@ public final class AppModel {
     await refreshKeyState()
   }
 
+  /// Connects the user's cloud storage (see `CloudStore.connect`), then copies the library
+  /// there at once and from then on. Throws `SpacesError.cloud` with a plain message when the
+  /// storage cannot be used; nothing is saved then.
+  public func connectCloud(_ cloud: CloudSettings, secretKey: String, passphrase: String?) async throws {
+    let wasOn = cloudSchedule.isOn
+    try await self.cloud.connect(cloud, secretKey: secretKey, passphrase: passphrase)
+    await refresh([.settings])
+    // The first round runs when copying starts; copying that was on already runs one more.
+    if wasOn { cloudSchedule.syncNow() } else { cloudSchedule.start() }
+  }
+
+  /// Stops copying to the user's cloud storage. The bucket and this Mac's library stay as they
+  /// are. Throws `SpacesError` when the connection could not be forgotten.
+  public func disconnectCloud() async throws {
+    try await cloud.disconnect()
+    cloudSchedule.stop()
+    await refresh([.settings])
+  }
+
+  /// Copies to and from the user's cloud storage now, or right after the round under way.
+  /// Does nothing while none is connected.
+  public func syncCloudNow() {
+    cloudSchedule.syncNow()
+  }
+
   /// Marks onboarding as finished.
   public func finishOnboarding(userName: String) {
     update { settings in
       settings.userName = userName.trimmingCharacters(in: .whitespacesAndNewlines)
       settings.onboardedAt = Date()
+    }
+  }
+
+  /// Copies while the settings name cloud storage, and only then. Waits for the first `load()`.
+  private func followCloudSetting() {
+    guard isLoaded else { return }
+    if settings.cloud == nil { cloudSchedule.stop() } else { cloudSchedule.start() }
+  }
+
+  private var finishedMeetingList: [Meeting] {
+    meetingList.filter { $0.status != .recording && $0.status != .processing }
+  }
+
+  /// Asks for a round soon after something that is copied changed. A meeting counts once it is
+  /// finished: one being recorded or processed changes often and is not copied yet.
+  private func noteCloudChange(_ change: LibraryChange) {
+    switch change {
+    case .words, .snippets, .tasks:
+      cloudSchedule.changed()
+    case .meetings:
+      let finished = finishedMeetingList
+      guard finished != finishedMeetings else { return }
+      finishedMeetings = finished
+      cloudSchedule.changed()
+    case .settings, .dictations, .agents:
+      break
     }
   }
 
@@ -367,6 +436,7 @@ public final class AppModel {
     guard epoch == settingsEpoch, settingsWrites == 0 else { return }
     let server = settings.apiBaseURL
     if settings != stored { settings = stored }
+    followCloudSetting()
     // Also reached when an agent or a hand edit changes the address in the settings file.
     if stored.apiBaseURL != server { await refreshKeyState() }
   }
@@ -448,10 +518,13 @@ extension AppModel {
       .microphone: .granted, .accessibility: .granted, .systemAudio: .granted,
     ]
   ) -> AppModel {
-    AppModel(
+    let library = SampleData.library(onboarded: onboarded)
+    let secrets = InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil)
+    return AppModel(
       Dependencies(
-        library: SampleData.library(onboarded: onboarded),
-        secrets: InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil),
+        library: library,
+        secrets: secrets,
+        cloud: InMemoryCloudStore(library: library, secrets: secrets),
         capture: FakeAudioCapture(),
         transcriber: FakeTranscriber(text: "This is a demo dictation."),
         languageModel: FakeLanguageModel(text: "This is a demo dictation."),

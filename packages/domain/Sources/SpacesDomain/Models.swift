@@ -48,6 +48,9 @@ public struct Settings: Codable, Sendable, Equatable {
   /// When on, every task an AI tool adds waits for the person's OK, even when the tool asks to
   /// put it straight on the list.
   public var agentTasksNeedOK: Bool
+  /// The cloud storage this Mac keeps a copy of the library in, or `nil` when it keeps none.
+  /// See `CloudStore`. Settings themselves are never copied there.
+  public var cloud: CloudSettings?
 
   public init(
     userName: String = "",
@@ -67,7 +70,8 @@ public struct Settings: Codable, Sendable, Equatable {
     keepDictationAudio: Bool = true,
     historyRetention: HistoryRetention = .forever,
     meetings: MeetingSettings = MeetingSettings(),
-    agentTasksNeedOK: Bool = false
+    agentTasksNeedOK: Bool = false,
+    cloud: CloudSettings? = nil
   ) {
     self.userName = userName
     self.onboardedAt = onboardedAt
@@ -87,6 +91,7 @@ public struct Settings: Codable, Sendable, Equatable {
     self.historyRetention = historyRetention
     self.meetings = meetings
     self.agentTasksNeedOK = agentTasksNeedOK
+    self.cloud = cloud
   }
 
   /// Writes the text while the person speaks, so it is ready about a second after they stop.
@@ -150,6 +155,7 @@ public struct Settings: Codable, Sendable, Equatable {
     case microphoneID, playSounds, muteWhileDictating, showPill, launchAtLogin, keepDictationAudio
     case historyRetention, meetings
     case agentTasksNeedOK
+    case cloud
   }
 
   public init(from decoder: any Decoder) throws {
@@ -184,6 +190,7 @@ public struct Settings: Codable, Sendable, Equatable {
       try c.decodeIfPresent(HistoryRetention.self, forKey: .historyRetention) ?? d.historyRetention
     meetings = try c.decodeIfPresent(MeetingSettings.self, forKey: .meetings) ?? d.meetings
     agentTasksNeedOK = try c.decodeIfPresent(Bool.self, forKey: .agentTasksNeedOK) ?? d.agentTasksNeedOK
+    cloud = try c.decodeIfPresent(CloudSettings.self, forKey: .cloud)
   }
 
   public func encode(to encoder: any Encoder) throws {
@@ -213,6 +220,58 @@ public struct Settings: Codable, Sendable, Equatable {
     try c.encode(historyRetention, forKey: .historyRetention)
     try c.encode(meetings, forKey: .meetings)
     try c.encode(agentTasksNeedOK, forKey: .agentTasksNeedOK)
+    try c.encodeIfPresent(cloud, forKey: .cloud)
+  }
+}
+
+/// A bucket in cloud storage the user owns, that speaks the S3 API: Cloudflare R2, Amazon S3,
+/// Backblaze B2 and others. The secret half of the access key is not here: it is in the
+/// `SecretStore`, saved for `endpointHost`.
+public struct CloudSettings: Codable, Sendable, Equatable {
+  /// The storage service's address, such as `https://<account>.r2.cloudflarestorage.com`
+  /// or `https://s3.us-east-1.amazonaws.com`. Must be `https://`, except for this computer
+  /// (`http://localhost`, `http://127.0.0.1`).
+  public var endpoint: String
+  /// The bucket's name.
+  public var bucket: String
+  /// The region the requests are signed for. `auto` for Cloudflare R2.
+  public var region: String
+  /// The public half of the access key (the "access key ID").
+  public var accessKeyID: String
+  /// Whether every file is locked with the user's passphrase before it leaves this Mac. The
+  /// passphrase is in the `SecretStore`.
+  public var locked: Bool
+
+  public init(endpoint: String, bucket: String, region: String = "auto", accessKeyID: String, locked: Bool) {
+    self.endpoint = endpoint
+    self.bucket = bucket
+    self.region = region
+    self.accessKeyID = accessKeyID
+    self.locked = locked
+  }
+
+  /// `endpoint` as a usable address, without a trailing slash. Throws `SpacesError.cloud`
+  /// when it is not one (see `endpoint`).
+  public func endpointURL() throws -> URL {
+    var text = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+    while text.hasSuffix("/") { text.removeLast() }
+    guard let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+      let host = url.host?.lowercased(), !host.isEmpty, url.query == nil, url.fragment == nil,
+      url.user == nil, url.password == nil
+    else {
+      throw SpacesError.cloud("The storage address is not a web address. It looks like https://example.com.")
+    }
+    let local = host == "localhost" || host == "127.0.0.1"
+    guard scheme == "https" || (scheme == "http" && local) else {
+      throw SpacesError.cloud("The storage address must start with https://.")
+    }
+    return url
+  }
+
+  /// The host name of `endpoint` in lower case: the server the secret key is saved for and
+  /// sent to. Throws like `endpointURL()`.
+  public func endpointHost() throws -> String {
+    try endpointURL().host!.lowercased()
   }
 }
 

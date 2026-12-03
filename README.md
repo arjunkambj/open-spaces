@@ -96,12 +96,14 @@ Out of the box, Spaces asks for the model `gpt-live-transcribe` to turn speech i
 
 **What leaves your device.** Your audio and the text made from it. To get spelling and style right, a few more things go along: your name, your dictionary words, and the name of the app you are typing into. Command mode also sends the text you selected. Meeting notes and questions send that meeting's title, transcript and notes. All of it goes only to OpenAI, or to the server you chose instead. If you picked a Grok or Gemini model, that work (audio, text or both) goes to xAI or Google instead. If you picked a Claude model, the text work (not your audio) goes to Anthropic.
 
+If you turn on the optional copy in your own storage (see [Use it on more than one Mac](#use-it-on-more-than-one-mac)), your dictionary, snippets, tasks and finished meetings also go to the storage you connected. Never your audio, keys or settings.
+
 The Mac app makes one other kind of request: about once a day it asks GitHub whether there is a newer version (see [Updates](#updates)). That request carries the app's name and version, and none of your data.
 
 - **No account.** There is nothing to sign up for.
 - **No server of ours.** We do not run one. We never see your audio, your text or your key.
 - **No tracking.** No analytics and no usage reports.
-- **Your data stays with you.** History, meetings, dictionary and settings are plain files on your device. Your API keys are kept in a private file on your device that only your user account can open.
+- **Your data stays with you.** History, meetings, dictionary and settings are plain files on your device, and this Mac's copy is always the main one. A copy in storage you own is optional and off by default. Your API keys are kept in a private file on your device that only your user account can open.
 
 What you send to OpenAI, xAI, Google or Anthropic is covered by their own data rules, and you pay them for what you use.
 
@@ -111,6 +113,12 @@ In Settings, under OpenAI, you can type the address of another server that works
 
 - **A saved key belongs to one server.** It is sent only to the server it was saved for. If you change the address, the old key stays behind and you add a key for the new server (if it needs one).
 - **A wrong address is an error.** The address must be a web address that starts with `http://` or `https://`. If it is not, nothing is sent anywhere. Spaces never falls back to OpenAI on its own.
+
+## Use it on more than one Mac
+
+Spaces can keep a copy of your dictionary, snippets, tasks and finished meetings in online storage that you own, such as a Cloudflare R2 bucket. Every Mac connected to the same bucket shares one library. It is off by default. There is still no Spaces server and no account. You can lock the copy with a passphrase, so the storage company can't read it. Your audio, keys, settings and dictation history are never copied.
+
+Turn it on in Settings, under Cloud. [docs/cloud.md](docs/cloud.md) has the steps.
 
 ## What you need
 
@@ -213,7 +221,7 @@ On macOS, everything is in one folder:
 
 The files are JSON, Markdown and audio. You can read them, back them up, or delete them yourself. Your API keys are in that folder too, in `api-key.json`, which only your user account can open and which backups leave out. If you share or copy the folder, leave that file out.
 
-See [docs/data-format.md](docs/data-format.md) for what each file holds.
+See [docs/data-format.md](docs/data-format.md) for what each file holds. If you use the optional cloud copy, the folder also has a hidden `.sync` folder that remembers what was last copied.
 
 ## Project layout
 

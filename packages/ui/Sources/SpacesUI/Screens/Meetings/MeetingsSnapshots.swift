@@ -106,13 +106,16 @@ enum MeetingsSnapshots {
     capture: FakeAudioCapture = FakeAudioCapture(),
     transcriber: FakeTranscriber = FakeTranscriber(text: "")
   ) -> AppModel {
-    AppModel(
+    let library = InMemoryLibrary(
+      settings: Settings(userName: "Alex", onboardedAt: Date()),
+      meetings: meetings
+    )
+    let secrets = InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil)
+    return AppModel(
       .init(
-        library: InMemoryLibrary(
-          settings: Settings(userName: "Alex", onboardedAt: Date()),
-          meetings: meetings
-        ),
-        secrets: InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil),
+        library: library,
+        secrets: secrets,
+        cloud: InMemoryCloudStore(library: library, secrets: secrets),
         capture: capture,
         transcriber: transcriber,
         languageModel: FakeLanguageModel(text: ""),

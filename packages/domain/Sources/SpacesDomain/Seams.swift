@@ -121,6 +121,67 @@ public protocol SecretStore: Sendable {
   /// Saves `key` as the key for `host`, replacing the key saved for that host before. Keys
   /// of other hosts stay. Pass `nil` (or an empty key) to remove the key of `host`.
   func setAPIKey(_ key: String?, host: String) async throws
+  /// The passphrase that locks the files copied to the user's cloud storage
+  /// (`CloudSettings.locked`). It is never sent anywhere. `nil` when none is saved.
+  func cloudPassphrase() async throws -> String?
+  /// Saves `passphrase`, replacing the one saved before. Pass `nil` (or an empty one) to remove it.
+  func setCloudPassphrase(_ passphrase: String?) async throws
+}
+
+// MARK: - Cloud
+
+/// A copy of the library in cloud storage the user owns: one bucket that speaks the S3 API
+/// (Cloudflare R2, Amazon S3, Backblaze B2...), shared by every Mac connected to it.
+///
+/// This Mac's data folder stays the main copy, and Spaces works the same with no connection.
+/// Copied: dictionary words, snippets, daily tasks and finished meetings (`meeting.json`, with
+/// transcript and notes). Never copied: settings, keys, dictation history and audio. A meeting
+/// that is still being recorded or processed is copied once it is finished.
+///
+/// When the same thing was changed on two Macs between rounds, both changes are kept where they
+/// touch different parts (two tasks, a title and a tag); where they touch the same part, this
+/// Mac's change wins. A delete on one Mac is a delete everywhere, unless the other Mac changed
+/// that thing since: then it stays.
+///
+/// With `CloudSettings.locked`, every file is locked on this Mac with the user's passphrase
+/// before it is sent, so the storage company cannot read it.
+public protocol CloudStore: Sendable {
+  /// Checks that the bucket in `cloud` can be reached with `secretKey`, sets it up the first
+  /// time it is used, then saves `cloud` in the settings, `secretKey` for the endpoint's host and
+  /// `passphrase` in the `SecretStore`. A new bucket is locked when `passphrase` is given; a
+  /// bucket that was set up locked needs the same passphrase, and one set up unlocked takes
+  /// none. `cloud.locked` is set from the bucket. The next `sync` merges this Mac's library with
+  /// the bucket's, deleting nothing on either side.
+  ///
+  /// Throws `SpacesError.cloud` with a plain message when anything does not fit (the address,
+  /// the keys, the bucket's name, the passphrase). Nothing is saved then.
+  func connect(_ cloud: CloudSettings, secretKey: String, passphrase: String?) async throws
+  /// Stops copying: forgets the bucket, its keys, the passphrase and what was copied when.
+  /// The bucket and everything on this Mac stay as they are.
+  func disconnect() async throws
+  /// Runs one round both ways: brings in what other Macs changed and sends what changed here.
+  /// Does nothing and returns an empty report when no bucket is set. Two rounds never run at
+  /// once: a call made during a round waits for it, then runs its own.
+  ///
+  /// Throws `SpacesError.cloud` when the bucket cannot be reached or refuses this Mac. A round
+  /// that fails part way loses nothing: the next one carries on.
+  func sync() async throws -> CloudSyncReport
+}
+
+/// What one round of `CloudStore.sync()` did.
+public struct CloudSyncReport: Sendable, Equatable {
+  /// How many files were sent to the bucket and how many were brought in from it (or deleted
+  /// on one side because they were deleted on the other).
+  public var sent: Int
+  public var received: Int
+  /// When the round ended.
+  public var finishedAt: Date
+
+  public init(sent: Int = 0, received: Int = 0, finishedAt: Date = Date()) {
+    self.sent = sent
+    self.received = received
+    self.finishedAt = finishedAt
+  }
 }
 
 // MARK: - Transcription
@@ -484,6 +545,8 @@ public enum SpacesError: Error, Sendable, Equatable, LocalizedError {
   /// A request to another company's own API (Anthropic, xAI, Google), for one of its models,
   /// failed with this error. Worded for that company.
   indirect case provider(AIProvider, SpacesError)
+  /// The user's cloud storage (`CloudStore`) could not be used. The text says why, plainly.
+  case cloud(String)
 
   public var errorDescription: String? {
     switch self {
@@ -505,6 +568,7 @@ public enum SpacesError: Error, Sendable, Equatable, LocalizedError {
     case .replyTooLong: "The reply was far longer than expected, so it was not typed. Try the command again."
     case .invalidInput(let detail): detail
     case .provider(let provider, let error): SpacesError.message(error, from: provider)
+    case .cloud(let detail): detail
     }
   }
 

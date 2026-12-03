@@ -5,7 +5,7 @@ import SpacesDomain
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
   case general, shortcuts, meetings
   case openAI = "openai"
-  case agents, privacy, permissions, about
+  case agents, privacy, cloud, permissions, about
 
   /// The two groups the sections are listed in, with a gap between them and no labels:
   /// what you set up, then what the app keeps and is.
@@ -25,6 +25,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case .openAI: "AI keys"
     case .agents: "Agents"
     case .privacy: "Privacy"
+    case .cloud: "Cloud"
     case .permissions: "Permissions"
     case .about: "About"
     }
@@ -38,6 +39,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case .openAI: "key"
     case .agents: "terminal"
     case .privacy: "lock.shield"
+    case .cloud: "icloud"
     case .permissions: "hand.raised"
     case .about: "info.circle"
     }
@@ -46,7 +48,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
   var group: Group {
     switch self {
     case .general, .shortcuts, .meetings, .openAI, .agents: .setup
-    case .privacy, .permissions, .about: .app
+    case .privacy, .cloud, .permissions, .about: .app
     }
   }
 
@@ -353,6 +355,7 @@ enum SetupLinks {
     case .gemini: geminiKeys
     }
   }
+  static let cloudGuide = URL(string: "https://github.com/arjunkambj/open-spaces/blob/main/docs/cloud.md")!
   static let agentsGuide = URL(string: "https://github.com/arjunkambj/open-spaces/blob/main/docs/agents.md")!
   static let repository = URL(string: "https://github.com/arjunkambj/open-spaces")!
 }

@@ -42,8 +42,9 @@ Knowing the design helps you judge what counts as a problem.
 
 ### Your data
 
-- **Everything else stays on your device** as plain files in the app's data folder. The folder and its files can be opened by your user account only. They are not encrypted by Spaces. Anything that runs as you can read them, the same as your documents.
+- **Everything else stays on your device** as plain files in the app's data folder. This Mac's copy is always the main one. The folder and its files can be opened by your user account only. They are not encrypted by Spaces. Anything that runs as you can read them, the same as your documents.
 - **Your audio and text go only** to OpenAI, or to the compatible server you chose, to be turned into text and notes. If you pick a Claude model, the text (never the audio) goes to Anthropic instead, with the key you saved for Anthropic. There is no Spaces server, no account, no analytics and no tracking.
+- **An optional copy in your own storage.** If you connect an S3-compatible bucket (Settings > Cloud), Spaces copies your dictionary, snippets, tasks and finished meetings there. It never copies settings, API keys, dictation history or audio. Your storage secret key is saved in `api-key.json` under the storage host and is sent only to that host. With a passphrase, every file is locked on your Mac before it is sent (AES-256-GCM), and the passphrase is never sent anywhere. Without one, the storage company can read the files. See [docs/cloud.md](docs/cloud.md).
 - **The Mac app makes one other kind of request:** about once a day it asks GitHub whether there is a newer version, and it downloads that version when you say yes. The request carries the app's name and version. It carries none of your data and nothing about your Mac. "Updates" below has the details.
 - **Text is typed by pasting.** Spaces borrows the clipboard for a moment and then puts back what you had there. The text it places is marked so that clipboard-history apps know to skip it.
 
@@ -85,7 +86,8 @@ An app you built yourself, with your own certificate or none, does not look for 
 ## What we would like to hear about
 
 - The API key ending up anywhere other than its own file or the server it was saved for.
-- Audio or text being sent to any place other than the server you set.
+- Audio or text being sent to any place other than the server you set (or, for the optional cloud copy, the storage you connected).
+- The cloud copy sending settings, API keys, dictation history or audio, or sending readable files from a locked bucket.
 - A web page, a document or a link making Spaces start dictation, record a meeting without asking you, or stop a recording.
 - The agent tool reading the API key, changing settings, replacing a file, or writing a file it should have refused.
 - The app installing an update that was not signed with the project's update key, or an older version than the one it had.
