@@ -56,6 +56,13 @@ enum SettingsSnapshots {
         height: 860,
         model: { SetupSnapshotModels.make(settings: { $0.apiBaseURL = "http://models.example.com/v1" }) }
       ),
+      // Tall, so the models show: dictation on an API model, meeting notes on Codex.
+      mac(
+        "settings-openai-models",
+        SettingsPreview(section: .openAI),
+        height: 1300,
+        model: { SetupSnapshotModels.make(settings: { $0.notesModel = "codex" }) }
+      ),
       mac(
         "settings-key-dialog-server",
         SettingsPreview(section: .openAI, dialog: .apiKey),

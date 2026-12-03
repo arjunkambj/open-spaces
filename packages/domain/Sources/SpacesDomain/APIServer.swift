@@ -194,7 +194,7 @@ extension SpacesError {
     case .invalidResponse(let detail):
       return "\(host) sent a reply that could not be read: \(detail)"
     case .invalidServerAddress, .replyTooLong, .noSpeech, .permissionDenied, .captureFailed,
-      .notFound, .storage, .invalidInput, .provider:
+      .notFound, .storage, .invalidInput, .provider, .localAgent:
       return errorDescription ?? "Something went wrong."
     }
   }

@@ -219,6 +219,7 @@ struct OpenAISettings: View {
   @Environment(AppModel.self) private var model
   @State private var typingTranscriptionModel = false
   @State private var typingTextModel = false
+  @State private var typingNotesModel = false
 
   var body: some View {
     // The stored address: the key state (`hasAPIKey`) is about the server it names.
@@ -289,19 +290,36 @@ struct OpenAISettings: View {
           current: model.settings.transcriptionModel,
           isTyping: $typingTranscriptionModel
         ) { name in
+          guard let name else { return }
           model.update { $0.transcriptionModel = name }
         }
         SettingsDivider()
         ModelPicker(
           title: "Text model",
           description:
-            "Tidies dictations, follows spoken commands and writes meeting notes. "
-            + "Claude, Grok and Gemini models use that company's key.",
+            "Tidies dictations and follows spoken commands. Claude, Grok and Gemini models use "
+            + "that company's key. Pick codex or claude-code to use that app on this Mac "
+            + "with your own plan and no key. They take a few seconds longer.",
           suggested: SpacesDomain.Settings.suggestedTextModels,
           current: model.settings.textModel,
           isTyping: $typingTextModel
         ) { name in
+          guard let name else { return }
           model.update { $0.textModel = name }
+        }
+        SettingsDivider()
+        ModelPicker(
+          title: "Meeting notes model",
+          description:
+            "Writes meeting notes and answers questions about a meeting. Nobody waits for it, "
+            + "so a slower choice like codex or claude-code works well here while dictation "
+            + "stays fast.",
+          suggested: SpacesDomain.Settings.suggestedTextModels,
+          current: model.settings.notesModel,
+          same: "Same as text model",
+          isTyping: $typingNotesModel
+        ) { name in
+          model.update { $0.notesModel = name }
         }
       }
     }
@@ -453,12 +471,16 @@ private struct ModelPicker: View {
   let title: String
   let description: String
   let suggested: [String]
-  let current: String
+  /// `nil` when the setting has no model of its own (see `same`).
+  let current: String?
+  /// The title of an entry for "no model of its own", or `nil` when the setting must name one.
+  var same: String?
   @Binding var isTyping: Bool
-  let save: (String) -> Void
+  /// Gets `nil` when the "no model of its own" entry is picked.
+  let save: (String?) -> Void
 
   var body: some View {
-    let choice = ModelChoice.selection(current: current, suggested: suggested, typing: isTyping)
+    let choice = ModelChoice.selection(current: current, suggested: suggested, typing: isTyping, same: same)
     SettingsItem(title, description: description) {
       Dropdown(
         title,
@@ -466,6 +488,9 @@ private struct ModelPicker: View {
           get: { choice },
           set: { picked in
             switch picked {
+            case .same:
+              isTyping = false
+              save(nil)
             case .named(let name):
               isTyping = false
               save(name)
@@ -474,14 +499,14 @@ private struct ModelPicker: View {
             }
           }
         ),
-        options: ModelChoice.options(suggested: suggested),
+        options: ModelChoice.options(suggested: suggested, same: same),
         title: \.title
       )
     }
     if choice == .custom {
       DraftField(
         placeholder: "\(title) name",
-        value: current,
+        value: current ?? "",
         isCode: true,
         fillsWidth: true,
         check: { text in

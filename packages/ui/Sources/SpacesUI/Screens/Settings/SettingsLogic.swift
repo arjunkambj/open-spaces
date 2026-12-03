@@ -134,23 +134,32 @@ enum KeyNeed {
 
 /// One entry of a model picker: a suggested model, or "Custom…" to type any name.
 enum ModelChoice: Hashable, Sendable {
+  /// No model of its own: another setting's model is used. The text names that setting.
+  case same(String)
   case named(String)
   case custom
 
   var title: String {
     switch self {
+    case .same(let title): title
     case .named(let model): model
     case .custom: "Custom…"
     }
   }
 
-  static func options(suggested: [String]) -> [ModelChoice] {
-    suggested.map(ModelChoice.named) + [.custom]
+  /// - Parameter same: The title of the "no model of its own" entry, or `nil` for none.
+  static func options(suggested: [String], same: String? = nil) -> [ModelChoice] {
+    (same.map { [ModelChoice.same($0)] } ?? []) + suggested.map(ModelChoice.named) + [.custom]
   }
 
   /// The entry to show as chosen. A model that is not suggested can only have been typed.
-  static func selection(current: String, suggested: [String], typing: Bool) -> ModelChoice {
-    typing || !suggested.contains(current) ? .custom : .named(current)
+  /// `current` is `nil` when the setting has no model of its own.
+  static func selection(current: String?, suggested: [String], typing: Bool, same: String? = nil)
+    -> ModelChoice
+  {
+    if typing { return .custom }
+    guard let current else { return same.map(ModelChoice.same) ?? .custom }
+    return suggested.contains(current) ? .named(current) : .custom
   }
 
   /// The model name to store for typed text, or `nil` while the field is empty.
