@@ -48,6 +48,9 @@ public struct Settings: Codable, Sendable, Equatable {
   /// When on, every task an AI tool adds waits for the person's OK, even when the tool asks to
   /// put it straight on the list.
   public var agentTasksNeedOK: Bool
+  /// The cloud storage this Mac keeps a copy of the library in, or `nil` when it keeps none.
+  /// See `CloudStore`. Settings themselves are never copied there.
+  public var cloud: CloudSettings?
 
   public init(
     userName: String = "",
@@ -67,7 +70,8 @@ public struct Settings: Codable, Sendable, Equatable {
     keepDictationAudio: Bool = true,
     historyRetention: HistoryRetention = .forever,
     meetings: MeetingSettings = MeetingSettings(),
-    agentTasksNeedOK: Bool = false
+    agentTasksNeedOK: Bool = false,
+    cloud: CloudSettings? = nil
   ) {
     self.userName = userName
     self.onboardedAt = onboardedAt
@@ -87,6 +91,7 @@ public struct Settings: Codable, Sendable, Equatable {
     self.historyRetention = historyRetention
     self.meetings = meetings
     self.agentTasksNeedOK = agentTasksNeedOK
+    self.cloud = cloud
   }
 
   /// Writes the text while the person speaks, so it is ready about a second after they stop.
@@ -150,6 +155,7 @@ public struct Settings: Codable, Sendable, Equatable {
     case microphoneID, playSounds, muteWhileDictating, showPill, launchAtLogin, keepDictationAudio
     case historyRetention, meetings
     case agentTasksNeedOK
+    case cloud
   }
 
   public init(from decoder: any Decoder) throws {
@@ -184,6 +190,7 @@ public struct Settings: Codable, Sendable, Equatable {
       try c.decodeIfPresent(HistoryRetention.self, forKey: .historyRetention) ?? d.historyRetention
     meetings = try c.decodeIfPresent(MeetingSettings.self, forKey: .meetings) ?? d.meetings
     agentTasksNeedOK = try c.decodeIfPresent(Bool.self, forKey: .agentTasksNeedOK) ?? d.agentTasksNeedOK
+    cloud = try c.decodeIfPresent(CloudSettings.self, forKey: .cloud)
   }
 
   public func encode(to encoder: any Encoder) throws {
@@ -213,6 +220,112 @@ public struct Settings: Codable, Sendable, Equatable {
     try c.encode(historyRetention, forKey: .historyRetention)
     try c.encode(meetings, forKey: .meetings)
     try c.encode(agentTasksNeedOK, forKey: .agentTasksNeedOK)
+    try c.encodeIfPresent(cloud, forKey: .cloud)
+  }
+}
+
+/// A bucket in cloud storage the user owns, that speaks the S3 API: Cloudflare R2, Amazon S3,
+/// Backblaze B2 and others. The secret half of the access key is not here: it is in the
+/// `SecretStore`, saved for `endpointHost`.
+public struct CloudSettings: Codable, Sendable, Equatable {
+  /// The storage service's address, such as `https://<account>.r2.cloudflarestorage.com`
+  /// or `https://s3.us-east-1.amazonaws.com`. Must be `https://`, except for this computer
+  /// (`http://localhost`, `http://127.0.0.1`).
+  public var endpoint: String
+  /// The bucket's name.
+  public var bucket: String
+  /// The region the requests are signed for. `auto` for Cloudflare R2.
+  public var region: String
+  /// The public half of the access key (the "access key ID").
+  public var accessKeyID: String
+  /// Whether every file is locked with the user's passphrase before it leaves this Mac. The
+  /// passphrase is in the `SecretStore`.
+  public var locked: Bool
+  /// The address of the user's own Spaces server (a Cloudflare Worker from `apps/cloud`, in
+  /// their own Cloudflare account, bound to this bucket), such as
+  /// `https://spaces-cloud.example.workers.dev`. `nil` when none is connected. It serves share
+  /// links and lets AI tools read the library remotely. Its password is in the `SecretStore`,
+  /// saved for its host.
+  public var serverURL: String?
+
+  public init(
+    endpoint: String,
+    bucket: String,
+    region: String = "auto",
+    accessKeyID: String,
+    locked: Bool,
+    serverURL: String? = nil
+  ) {
+    self.endpoint = endpoint
+    self.bucket = bucket
+    self.region = region
+    self.accessKeyID = accessKeyID
+    self.locked = locked
+    self.serverURL = serverURL
+  }
+
+  /// `serverURL` as a usable `https://` address with no path, query or trailing slash, or `nil`
+  /// when no server is set. Throws `SpacesError.cloud` when it is set but not usable.
+  public func server() throws -> URL? {
+    guard let serverURL else { return nil }
+    return try CloudSettings.serverAddress(serverURL)
+  }
+
+  /// `text` as the address of a Spaces server: `https://` with a host name, and nothing after
+  /// it but an optional trailing slash. Throws `SpacesError.cloud` otherwise.
+  public static func serverAddress(_ text: String) throws -> URL {
+    var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    while trimmed.hasSuffix("/") { trimmed.removeLast() }
+    guard let url = URL(string: trimmed), url.scheme?.lowercased() == "https",
+      let host = url.host, !host.isEmpty, url.path.isEmpty, url.query == nil, url.fragment == nil,
+      url.user == nil, url.password == nil
+    else {
+      throw SpacesError.cloud(
+        "The server address must look like https://spaces-cloud.example.workers.dev, with nothing after it."
+      )
+    }
+    return url
+  }
+
+  /// A new password for the user's own Spaces server: 64 random hex digits. The server refuses
+  /// a shorter one.
+  public static func newServerToken() -> String {
+    var generator = SystemRandomNumberGenerator()
+    return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()
+  }
+
+  /// `endpoint` as a usable address, without a trailing slash. Throws `SpacesError.cloud`
+  /// when it is not one (see `endpoint`).
+  public func endpointURL() throws -> URL {
+    var text = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+    while text.hasSuffix("/") { text.removeLast() }
+    guard let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+      let host = url.host?.lowercased(), !host.isEmpty, url.query == nil, url.fragment == nil,
+      url.user == nil, url.password == nil
+    else {
+      throw SpacesError.cloud("The storage address is not a web address. It looks like https://example.com.")
+    }
+    let local = host == "localhost" || host == "127.0.0.1"
+    guard scheme == "https" || (scheme == "http" && local) else {
+      throw SpacesError.cloud("The storage address must start with https://.")
+    }
+    // Some services show the address with the bucket's name on the end. Taken as it is, it
+    // would put the library in a folder inside the bucket.
+    guard url.path.isEmpty else {
+      throw SpacesError.cloud(
+        "Leave the bucket's name and anything after the host off the storage address."
+      )
+    }
+    return url
+  }
+
+  /// The host name of `endpoint` in lower case, with its port when the address names one
+  /// (`localhost:9000`): the server the secret key is saved for and sent to. The port keeps a
+  /// storage server on this computer apart from an AI server on it. Throws like `endpointURL()`.
+  public func endpointHost() throws -> String {
+    let url = try endpointURL()
+    let host = url.host!.lowercased()
+    return url.port.map { "\(host):\($0)" } ?? host
   }
 }
 
@@ -719,6 +832,8 @@ public struct Meeting: Codable, Sendable, Identifiable, Hashable {
   /// Names of the other people invited to the calendar event the meeting was recorded during.
   /// Empty when there was no such event.
   public var attendees: [String]
+  /// The share link of this meeting's notes, while it is shared. See `CloudStore.share`.
+  public var share: MeetingShare?
 
   public init(
     id: UUID = UUID(),
@@ -731,7 +846,8 @@ public struct Meeting: Codable, Sendable, Identifiable, Hashable {
     notes: MeetingNotes? = nil,
     userNotes: String = "",
     tags: [String] = [],
-    attendees: [String] = []
+    attendees: [String] = [],
+    share: MeetingShare? = nil
   ) {
     self.id = id
     self.title = title
@@ -744,6 +860,7 @@ public struct Meeting: Codable, Sendable, Identifiable, Hashable {
     self.userNotes = userNotes
     self.tags = tags
     self.attendees = attendees
+    self.share = share
   }
 
   public var duration: TimeInterval {
@@ -806,6 +923,7 @@ public struct Meeting: Codable, Sendable, Identifiable, Hashable {
 
   private enum CodingKeys: String, CodingKey {
     case id, title, startedAt, endedAt, status, failure, segments, notes, userNotes, tags, attendees
+    case share
   }
 
   public init(from decoder: any Decoder) throws {
@@ -821,6 +939,49 @@ public struct Meeting: Codable, Sendable, Identifiable, Hashable {
     userNotes = try c.decodeIfPresent(String.self, forKey: .userNotes) ?? ""
     tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
     attendees = try c.decodeIfPresent([String].self, forKey: .attendees) ?? []
+    share = try c.decodeIfPresent(MeetingShare.self, forKey: .share)
+  }
+}
+
+extension Meeting {
+  /// The `failure` of a meeting whose last part was lost for good when the app closed during
+  /// the recording. Nothing can bring it back, so the meeting is settled as it is.
+  public static let partLostFailure =
+    "The app closed while this meeting was being recorded. The last part could not be saved."
+  /// How the `failure` of a meeting whose notes could not be written starts; the reason
+  /// follows. Trying again writes the notes from the transcript, with no audio.
+  public static let notesFailurePrefix = "The notes could not be written."
+
+  /// Whether the meeting is finished and needs nothing that only the Mac that recorded it
+  /// has: it is ready, and has no failure, or one that trying again fixes without audio (or
+  /// that cannot be fixed). Only such a meeting is copied to cloud storage or shared.
+  public var isSettled: Bool {
+    guard status == .ready else { return false }
+    guard let failure else { return true }
+    return failure == Meeting.partLostFailure || failure.hasPrefix(Meeting.notesFailurePrefix)
+  }
+}
+
+/// A meeting's notes published as a read-only page on the user's own Spaces server.
+public struct MeetingShare: Codable, Sendable, Hashable {
+  /// The secret part of the link, 32 letters, digits, `-` or `_`. The page is
+  /// `<server>/s/<token>`, and its content is `shared/<token>.json` in the bucket.
+  public var token: String
+  /// When the page was last written.
+  public var sharedAt: Date
+
+  public init(token: String, sharedAt: Date) {
+    self.token = token
+    self.sharedAt = sharedAt
+  }
+
+  /// A new random token.
+  public static func newToken() -> String {
+    var generator = SystemRandomNumberGenerator()
+    let bytes = (0..<24).map { _ in UInt8.random(in: 0...255, using: &generator) }
+    return Data(bytes).base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
   }
 }
 

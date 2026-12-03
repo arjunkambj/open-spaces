@@ -147,6 +147,12 @@ export const privacy = {
       ],
     },
     {
+      title: "Goes to your own storage, if you turn it on",
+      items: [
+        "A copy of your dictionary, snippets, tasks and finished meetings, in an S3-compatible bucket that you own. Never your audio, keys, settings or dictation history. You can lock it with a passphrase. If you deploy your own server on Cloudflare, a meeting you share is saved there as a page of notes, never the transcript or audio.",
+      ],
+    },
+    {
       title: "Goes to the AI company you chose",
       items: [
         "Your audio, and the text made from it. That is OpenAI or a server of your own, unless you pick a Grok, Gemini or Claude model: then that work goes to xAI, Google or Anthropic.",

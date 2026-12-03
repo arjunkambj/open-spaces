@@ -45,6 +45,8 @@ enum Composition {
       AppModel.Dependencies(
         library: library,
         secrets: secrets,
+        // A copy in the user's own bucket, when they connected one in Settings.
+        cloud: BucketCloudStore(root: root, library: library, secrets: secrets),
         capture: SystemAudioCapture(),
         // Grok models go to xAI, Gemini models to Google, the rest to the OpenAI server.
         transcriber: TranscriberRouter(

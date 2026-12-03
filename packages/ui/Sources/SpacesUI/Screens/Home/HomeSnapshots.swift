@@ -187,17 +187,20 @@ enum ScreenSamples {
     tasks: TaskList = TaskList(),
     hasAPIKey: Bool = true
   ) -> AppModel {
-    AppModel(
+    let library = InMemoryLibrary(
+      settings: settings,
+      words: words,
+      snippets: snippets,
+      dictations: dictations,
+      agents: agents,
+      tasks: tasks
+    )
+    let secrets = InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil)
+    return AppModel(
       AppModel.Dependencies(
-        library: InMemoryLibrary(
-          settings: settings,
-          words: words,
-          snippets: snippets,
-          dictations: dictations,
-          agents: agents,
-          tasks: tasks
-        ),
-        secrets: InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil),
+        library: library,
+        secrets: secrets,
+        cloud: InMemoryCloudStore(library: library, secrets: secrets),
         capture: FakeAudioCapture(),
         transcriber: FakeTranscriber(text: "This is a demo dictation."),
         languageModel: FakeLanguageModel(text: "This is a demo dictation."),

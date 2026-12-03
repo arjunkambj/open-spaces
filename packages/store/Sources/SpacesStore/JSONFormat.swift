@@ -50,13 +50,23 @@ enum LibraryJSON {
   /// A JSON object read without the top-level keys that stop it from loading. A key the
   /// type cannot do without is not recoverable. `nil` when nothing can be saved.
   static func salvageObject<Value: Decodable>(_ type: Value.Type, from data: Data) -> Value? {
+    salvageObjectKeys(type, from: data)?.value
+  }
+
+  /// `salvageObject`, and the top-level keys it left out.
+  static func salvageObjectKeys<Value: Decodable>(
+    _ type: Value.Type,
+    from data: Data
+  ) -> (value: Value, dropped: Set<String>)? {
     guard var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+    var dropped = Set<String>()
     while true {
       guard let cleaned = try? JSONSerialization.data(withJSONObject: object) else { return nil }
       do {
-        return try decode(type, from: cleaned)
+        return (try decode(type, from: cleaned), dropped)
       } catch let error as DecodingError {
         guard let key = error.topLevelKey, object.removeValue(forKey: key) != nil else { return nil }
+        dropped.insert(key)
       } catch {
         return nil
       }

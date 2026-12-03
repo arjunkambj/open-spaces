@@ -60,7 +60,21 @@ enum MeetingsSnapshots {
       SnapshotCase("meeting-tags", model: { model() }) {
         screen(sync, preset: MeetingsPreset(editsTags: true))
       },
+      // Without a server of the user's own, Share says where to connect one.
+      SnapshotCase("meeting-share-no-server", model: { model() }) {
+        screen(sync, preset: MeetingsPreset(sharesLink: true))
+      },
+      SnapshotCase("meeting-share", model: { model(server: true) }) {
+        screen(sync, preset: MeetingsPreset(sharesLink: true))
+      },
+      SnapshotCase("meeting-shared", model: { model(server: true, shared: true) }) {
+        screen(sync, preset: MeetingsPreset(sharesLink: true))
+      },
       SnapshotCase("meeting-delete", model: { model() }) {
+        screen(sync, preset: MeetingsPreset(confirmsDelete: true))
+      },
+      // Deleting a shared meeting takes its page down too.
+      SnapshotCase("meeting-delete-shared", model: { model(server: true, shared: true) }) {
         screen(sync, preset: MeetingsPreset(confirmsDelete: true))
       },
       SnapshotCase("meeting-long", model: { model(MeetingSamples.many) }) {
@@ -104,15 +118,26 @@ enum MeetingsSnapshots {
     hasAPIKey: Bool = true,
     microphone: PermissionStatus = .granted,
     capture: FakeAudioCapture = FakeAudioCapture(),
-    transcriber: FakeTranscriber = FakeTranscriber(text: "")
+    transcriber: FakeTranscriber = FakeTranscriber(text: ""),
+    server: Bool = false,
+    shared: Bool = false
   ) -> AppModel {
-    AppModel(
+    var settings = Settings(userName: "Alex", onboardedAt: Date())
+    if server { settings.cloud = SetupSnapshotModels.bucket(locked: false, server: true) }
+    var meetings = meetings
+    if shared, let index = meetings.firstIndex(where: { $0.id == MeetingSamples.syncID }) {
+      meetings[index].share = MeetingShare(
+        token: "k3Jx9fQ2mW7pL0aZ4vT8yB1nR6sC5dEh",
+        sharedAt: Date().addingTimeInterval(-3 * 3_600)
+      )
+    }
+    let library = InMemoryLibrary(settings: settings, meetings: meetings)
+    let secrets = InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil)
+    return AppModel(
       .init(
-        library: InMemoryLibrary(
-          settings: Settings(userName: "Alex", onboardedAt: Date()),
-          meetings: meetings
-        ),
-        secrets: InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil),
+        library: library,
+        secrets: secrets,
+        cloud: InMemoryCloudStore(library: library, secrets: secrets),
         capture: capture,
         transcriber: transcriber,
         languageModel: FakeLanguageModel(text: ""),
