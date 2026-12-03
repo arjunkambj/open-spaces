@@ -50,11 +50,19 @@ public struct Gemini: Sendable {
     try await compatible.check(key: key, path: "openai/models", for: .gemini)
   }
 
-  /// The `reasoning_effort` to send. Gemini 3 and 4 always think a little; the least they take
-  /// is `minimal`. Gemini 2.5 can skip it (`none`).
+  /// The `reasoning_effort` to send. Gemini 2.5 can skip thinking (`none`), Gemini 3 through 3.6
+  /// take `minimal`, and Gemini 3.7+ and 4 require at least `low`.
   static func effort(model: String, effort: CompletionRequest.Effort) -> String? {
     guard effort == .none else { return effort.rawValue }
-    return model.lowercased().hasPrefix("gemini-2.5") ? "none" : "minimal"
+    let name = model.lowercased()
+    if name.hasPrefix("gemini-2.5") { return "none" }
+    if name.hasPrefix("gemini-3.0") || name.hasPrefix("gemini-3-")
+      || name.hasPrefix("gemini-3.1") || name.hasPrefix("gemini-3.5")
+      || name.hasPrefix("gemini-3.6")
+    {
+      return "minimal"
+    }
+    return "low"
   }
 
   static let liveSuffix = "-live"

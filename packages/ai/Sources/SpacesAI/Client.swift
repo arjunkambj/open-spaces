@@ -630,7 +630,12 @@ struct Refusal: Error {
     let mentioned = names.filter { name in
       raw.range(of: #"(?<![a-z_])\#(name)(?![a-z_])"#, options: .regularExpression) != nil
     }
-    return mentioned.count == 1 ? mentioned.first : nil
+    if mentioned.count == 1 { return mentioned.first }
+    // Google's OpenAI-style endpoint calls `reasoning_effort` "thinking level" in errors.
+    if mentioned.isEmpty, names.contains("reasoning_effort"), raw.contains("thinking level") {
+      return "reasoning_effort"
+    }
+    return nil
   }
 
   /// What the person sees. The key is cut out in case a server repeats it back.
