@@ -89,7 +89,7 @@ export const hero = {
 
 export const points = [
   { title: "Every app", text: "The text lands where your cursor is: email, chat, notes, code." },
-  { title: "No account", text: "No server of ours. Your history and meetings stay on your Mac as plain files." },
+  { title: "No account", text: "No server of ours. Your history and meetings are plain files on your Mac." },
   { title: "Free and open", text: "Open source under the MIT licence. Bring your own OpenAI API key." },
 ] as const;
 
@@ -177,11 +177,17 @@ export const privacy = {
       ],
     },
     {
+      title: "Goes to your own storage, if you turn it on",
+      items: [
+        "A copy of your dictionary, snippets, tasks and finished meetings, in an S3-compatible bucket that you own. Never your audio, keys, settings or dictation history. You can lock it with a passphrase. If you deploy your own server on Cloudflare, a meeting you share is saved there as a page of notes, never the transcript or audio.",
+      ],
+    },
+    {
       title: "Goes to the AI company you chose",
       items: [
         "Your audio, and the text made from it. That is OpenAI or a server of your own, unless you pick a Grok, Gemini or Claude model: then that work goes to xAI, Google or Anthropic.",
         "Your name, your dictionary words and the name of the app you are typing into, to get spelling and style right.",
-        "In command mode, the text you selected. For meeting notes and questions, that meeting's title, transcript and notes.",
+        "In command mode, the text you selected. For meeting notes and questions, that meeting's title, transcript and notes, including the notes you typed.",
       ],
     },
     {

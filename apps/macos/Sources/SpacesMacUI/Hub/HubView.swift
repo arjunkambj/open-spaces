@@ -81,7 +81,28 @@ public struct HubView: View {
       notices
       screen
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Below the screen, not over it, so it never covers a control in that corner.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+          ZStack(alignment: .trailing) {
+            if showsLiveControl {
+              MeetingLiveControl { navigation.show(meeting: $0) }
+                .padding(.horizontal, Spaces.Space.xl)
+                .padding(.vertical, Spaces.Space.m)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .trailing)
+          .animation(Spaces.Motion.spring, value: showsLiveControl)
+        }
     }
+  }
+
+  /// Whether the floating control of the meeting being recorded shows. Not on the Meetings
+  /// list, which has its own card for it, nor on that meeting's own page.
+  private var showsLiveControl: Bool {
+    guard let live = model.meetings.live else { return false }
+    let onMeetings = navigation.section == .meetings
+    return !(onMeetings && (navigation.meeting == nil || navigation.meeting == live.meetingID))
   }
 
   @ViewBuilder private var screen: some View {
@@ -197,23 +218,6 @@ struct Sidebar: View {
       let waiting = model.taskList.staged.count
       return waiting > 0 ? "\(waiting)" : nil
     default: return nil
-    }
-  }
-}
-
-/// The row of Settings that puts the floating pill back where it started. The hub hands it to
-/// the settings screen, which shows it under "Show the floating pill".
-struct PillPositionRow: View {
-  @Environment(MacControls.self) private var controls
-
-  var body: some View {
-    SettingRow(
-      "Pill position",
-      description: "Drag the pill to any edge of the screen. At the left or right it stands upright."
-    ) {
-      Button("Reset pill position") { controls.pillSpots.reset() }
-        .buttonStyle(.spaces(.secondary, size: .small))
-        .disabled(!controls.pillSpots.isMoved)
     }
   }
 }

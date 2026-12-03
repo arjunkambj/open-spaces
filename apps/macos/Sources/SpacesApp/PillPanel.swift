@@ -129,7 +129,7 @@ final class PillPanel {
     }
     // Starts looking at the pointer, and starts over at once when the pill comes or goes.
     watches.append(Watch({ [pointer] in pointer.hotFrame.isEmpty }) { [weak self] _ in self?.track() })
-    // "Reset pill position" takes effect at once.
+    // A spot picked in Settings or the pill's menu, or "Reset", takes effect at once.
     watches.append(Watch({ [controls] in controls.pillSpots.memory }) { [weak self] _ in self?.follow() })
   }
 
@@ -200,8 +200,7 @@ final class PillPanel {
   /// The remembered spot for the displays that are there, or else the bottom middle of the
   /// screen the pointer is on.
   private func wantedHome() -> Home? {
-    let screens = NSScreen.screens
-    let described = screens.map(Self.describe)
+    let described = PillScreen.connected
     guard !described.isEmpty else { return nil }
     let screen: PillScreen
     let spot: PillSpot
@@ -223,6 +222,7 @@ final class PillPanel {
   /// Moves the window to a docked spot and tells the pill which way it faces there.
   private func dock(at wanted: Home) {
     home = wanted
+    controls.pillSpots.docked(wanted.spot, onDisplay: wanted.screen.frame)
     let foot = PillPlacement.foot(of: wanted.spot, on: wanted.screen)
     retarget(frame: wanted.frame, edge: wanted.spot.edge, foot: foot, isFloating: false)
   }
@@ -242,10 +242,6 @@ final class PillPanel {
     panel.setFrame(frame, display: false)
     panel.contentView?.layoutSubtreeIfNeeded()
     panel.displayIfNeeded()
-  }
-
-  private static func describe(_ screen: NSScreen) -> PillScreen {
-    PillScreen(frame: screen.frame, visibleFrame: screen.visibleFrame, topInset: screen.safeAreaInsets.top)
   }
 
   // MARK: - Dragging
@@ -282,7 +278,7 @@ final class PillPanel {
       pointer.blocksClicks = true
     }
     let middle = CGPoint(x: mouse.x + press.grip.x, y: mouse.y + press.grip.y)
-    let screens = NSScreen.screens.map(Self.describe)
+    let screens = PillScreen.connected
     guard let index = PillPlacement.screen(for: mouse, among: screens) else { return }
     let screen = screens[index]
     // On a new screen the edge starts afresh: the nearest one there.
@@ -309,7 +305,7 @@ final class PillPanel {
       return
     }
     self.press = nil
-    let screens = NSScreen.screens.map(Self.describe)
+    let screens = PillScreen.connected
     guard docking, let screen = press.screen, let index = screens.firstIndex(of: screen),
       let foot = pointer.foot
     else {

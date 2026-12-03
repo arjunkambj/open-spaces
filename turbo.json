@@ -50,6 +50,18 @@
         "dist/**"
       ]
     },
+    "@open-spaces/cloud#build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!**/*.md"
+      ],
+      "outputs": [
+        "dist/**"
+      ]
+    },
     "bundle": {
       "dependsOn": [
         "^build"

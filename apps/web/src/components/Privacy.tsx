@@ -7,7 +7,7 @@ export function Privacy() {
       <h2 className="giant">{privacy.title}</h2>
       <p className="text-muted mt-7 max-w-2xl text-xl text-pretty">{privacy.lead}</p>
 
-      <div className="fills mt-14 grid gap-4 md:grid-cols-3">
+      <div className="fills mt-14 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {privacy.columns.map((column) => (
           <div key={column.title} className="rounded-[1.75rem] p-7 sm:p-8">
             <h3 className="display text-[2rem] leading-[1.1]">{column.title}</h3>

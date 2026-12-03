@@ -38,7 +38,7 @@ final class MeetingTranscriptIndex {
 
 /// A meeting handed to the share sheet. Its Markdown is written when something asks for it,
 /// not each time the page that shows the Share button is drawn.
-struct MeetingShare: Transferable {
+struct MeetingMarkdownShare: Transferable {
   let meeting: Meeting
 
   static var transferRepresentation: some TransferRepresentation {

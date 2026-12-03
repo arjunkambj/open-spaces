@@ -46,13 +46,13 @@ enum MeetingsSnapshots {
           .background(Spaces.Color.panel)
       },
       SnapshotCase("meeting-transcript", model: { model() }) {
-        screen(sync, preset: MeetingsPreset(tab: .transcript))
+        screen(sync, preset: MeetingsPreset(showsTranscript: true))
       },
       SnapshotCase("meeting-rename-speaker", model: { model() }) {
-        screen(sync, preset: MeetingsPreset(tab: .transcript, renamesSpeaker: .unnamed(3)))
+        screen(sync, preset: MeetingsPreset(showsTranscript: true, renamesSpeaker: .unnamed(3)))
       },
       SnapshotCase("meeting-transcript-find", model: { model() }) {
-        screen(sync, preset: MeetingsPreset(tab: .transcript, find: "billing"))
+        screen(sync, preset: MeetingsPreset(showsTranscript: true, find: "billing"))
       },
       SnapshotCase("meeting-my-notes", model: { model() }) {
         screen(sync, preset: MeetingsPreset(tab: .myNotes))
@@ -60,7 +60,21 @@ enum MeetingsSnapshots {
       SnapshotCase("meeting-tags", model: { model() }) {
         screen(sync, preset: MeetingsPreset(editsTags: true))
       },
+      // Without a server of the user's own, Share says where to connect one.
+      SnapshotCase("meeting-share-no-server", model: { model() }) {
+        screen(sync, preset: MeetingsPreset(sharesLink: true))
+      },
+      SnapshotCase("meeting-share", model: { model(server: true) }) {
+        screen(sync, preset: MeetingsPreset(sharesLink: true))
+      },
+      SnapshotCase("meeting-shared", model: { model(server: true, shared: true) }) {
+        screen(sync, preset: MeetingsPreset(sharesLink: true))
+      },
       SnapshotCase("meeting-delete", model: { model() }) {
+        screen(sync, preset: MeetingsPreset(confirmsDelete: true))
+      },
+      // Deleting a shared meeting takes its page down too.
+      SnapshotCase("meeting-delete-shared", model: { model(server: true, shared: true) }) {
         screen(sync, preset: MeetingsPreset(confirmsDelete: true))
       },
       SnapshotCase("meeting-long", model: { model(MeetingSamples.many) }) {
@@ -69,11 +83,15 @@ enum MeetingsSnapshots {
       SnapshotCase("meeting-processing", model: { model(MeetingSamples.many) }) {
         screen(MeetingSamples.processingID)
       },
+      // Stopped while on My notes: the notes are being written and show up here when ready.
+      SnapshotCase("meeting-processing-my-notes", model: { model(MeetingSamples.many) }) {
+        screen(MeetingSamples.processingID, preset: MeetingsPreset(tab: .myNotes))
+      },
       SnapshotCase("meeting-failed", model: { model(MeetingSamples.many) }) {
         screen(MeetingSamples.failedID)
       },
       SnapshotCase("meeting-part-missing", model: { model(MeetingSamples.many) }) {
-        screen(MeetingSamples.partID, preset: MeetingsPreset(tab: .transcript))
+        screen(MeetingSamples.partID, preset: MeetingsPreset(showsTranscript: true))
       },
       // What was lost is gone for good: the notice has no button.
       SnapshotCase("meeting-part-lost", model: { model(MeetingSamples.many) }) {
@@ -83,9 +101,16 @@ enum MeetingsSnapshots {
         screen(MeetingSamples.noNotesID)
       },
       SnapshotCase("meeting-gone", model: { model() }) { screen(UUID()) },
-      SnapshotCase("meeting-live", model: { recording() }) { MeetingLiveSnapshot(tab: .transcript) },
+      // Opens on My notes, with the recording in the strip at the bottom.
+      SnapshotCase("meeting-live", model: { recording() }) { MeetingLiveSnapshot() },
+      SnapshotCase("meeting-live-transcript", model: { recording() }) {
+        MeetingLiveSnapshot(preset: MeetingsPreset(showsTranscript: true))
+      },
+      SnapshotCase("meeting-live-quiet", model: { recording(heard: false) }) {
+        MeetingLiveSnapshot(preset: MeetingsPreset(showsTranscript: true))
+      },
       SnapshotCase("meeting-live-notes", model: { recording(heard: false) }) {
-        MeetingLiveSnapshot(tab: .notes)
+        MeetingLiveSnapshot(preset: MeetingsPreset(tab: .notes))
       },
     ]
   }
@@ -104,15 +129,26 @@ enum MeetingsSnapshots {
     hasAPIKey: Bool = true,
     microphone: PermissionStatus = .granted,
     capture: FakeAudioCapture = FakeAudioCapture(),
-    transcriber: FakeTranscriber = FakeTranscriber(text: "")
+    transcriber: FakeTranscriber = FakeTranscriber(text: ""),
+    server: Bool = false,
+    shared: Bool = false
   ) -> AppModel {
-    AppModel(
+    var settings = Settings(userName: "Alex", onboardedAt: Date())
+    if server { settings.cloud = SetupSnapshotModels.bucket(locked: false, server: true) }
+    var meetings = meetings
+    if shared, let index = meetings.firstIndex(where: { $0.id == MeetingSamples.syncID }) {
+      meetings[index].share = MeetingShare(
+        token: "k3Jx9fQ2mW7pL0aZ4vT8yB1nR6sC5dEh",
+        sharedAt: Date().addingTimeInterval(-3 * 3_600)
+      )
+    }
+    let library = InMemoryLibrary(settings: settings, meetings: meetings)
+    let secrets = InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil)
+    return AppModel(
       .init(
-        library: InMemoryLibrary(
-          settings: Settings(userName: "Alex", onboardedAt: Date()),
-          meetings: meetings
-        ),
-        secrets: InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil),
+        library: library,
+        secrets: secrets,
+        cloud: InMemoryCloudStore(library: library, secrets: secrets),
         capture: capture,
         transcriber: transcriber,
         languageModel: FakeLanguageModel(text: ""),
@@ -154,12 +190,12 @@ enum MeetingsSnapshots {
 
 /// Opens the page of the meeting being recorded, whose ID is only known once it has started.
 private struct MeetingLiveSnapshot: View {
-  let tab: MeetingTab
+  var preset = MeetingsPreset()
   @Environment(AppModel.self) private var model
 
   var body: some View {
     if let id = model.meetings.live?.meetingID {
-      MeetingsScreen(selection: .constant(id), preset: MeetingsPreset(tab: tab))
+      MeetingsScreen(selection: .constant(id), preset: preset)
     }
   }
 }
@@ -269,12 +305,14 @@ private enum MeetingSamples {
           "Launch stays on the 14th.",
           "The billing migration is the main risk and happens the weekend before.",
           "Onboarding copy is due on Wednesday.",
+          "Follow up on the pricing page next week.",
         ],
         decisions: ["Keep the launch date.", "Leave the old checkout on for one more week."],
         actionItems: [
           ActionItem(text: "Check in with Sam about the billing migration", owner: "Alex"),
           ActionItem(text: "Send onboarding copy to design", owner: "Jordan", done: true),
           ActionItem(text: "Share the notes with the team"),
+          ActionItem(text: "Ask Priya for the new screenshots"),
         ]
       ),
       userNotes:

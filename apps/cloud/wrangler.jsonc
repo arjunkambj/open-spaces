@@ -1,0 +1,17 @@
+{
+  // Your own Spaces server: a Worker on your Cloudflare account that reads the R2 bucket the
+  // Spaces app copies your library to. See README.md.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spaces-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // The bucket the Mac app copies your library to. Change bucket_name if yours has another name.
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "spaces" }],
+  // A free <name>.<your-subdomain>.workers.dev address, so AI tools can reach the server.
+  "workers_dev": true,
+  "preview_urls": false,
+  // The password, SPACES_TOKEN, is a secret: set it with `wrangler secret put SPACES_TOKEN`.
+  // It is never written in this file.
+  // Wrangler sends no usage reports.
+  "send_metrics": false
+}

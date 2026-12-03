@@ -204,6 +204,7 @@ public actor InMemoryLibrary: Library {
 
 public actor InMemorySecretStore: SecretStore {
   private var keys: [String: String] = [:]
+  private var passphrase: String?
 
   /// - Parameters:
   ///   - apiKey: the key that is already saved, if any.
@@ -219,6 +220,85 @@ public actor InMemorySecretStore: SecretStore {
   public func setAPIKey(_ key: String?, host: String) {
     keys[host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] =
       (key?.isEmpty ?? true) ? nil : key
+  }
+
+  public func cloudPassphrase() -> String? {
+    passphrase
+  }
+
+  public func setCloudPassphrase(_ passphrase: String?) {
+    self.passphrase = (passphrase?.isEmpty ?? true) ? nil : passphrase
+  }
+}
+
+/// A `CloudStore` with no bucket behind it. Connecting saves the settings and the secrets
+/// as the real one does; every round succeeds and copies nothing.
+public actor InMemoryCloudStore: CloudStore {
+  private let library: any Library
+  private let secrets: any SecretStore
+
+  public init(library: any Library, secrets: any SecretStore) {
+    self.library = library
+    self.secrets = secrets
+  }
+
+  public func connect(_ cloud: CloudSettings, secretKey: String, passphrase: String?) async throws {
+    let host = try cloud.endpointHost()
+    guard !cloud.bucket.isEmpty, !cloud.accessKeyID.isEmpty, !secretKey.isEmpty else {
+      throw SpacesError.cloud("Fill in the bucket's name and both halves of the access key.")
+    }
+    let passphrase = (passphrase?.isEmpty ?? true) ? nil : passphrase
+    var unlocked = cloud
+    unlocked.locked = passphrase != nil
+    let saved = unlocked
+    try await secrets.setAPIKey(secretKey, host: host)
+    try await secrets.setCloudPassphrase(passphrase)
+    try await library.updateSettings { $0.cloud = saved }
+  }
+
+  public func disconnect() async throws {
+    if let host = try? await library.settings().cloud?.endpointHost() {
+      try await secrets.setAPIKey(nil, host: host)
+    }
+    try await secrets.setCloudPassphrase(nil)
+    try await library.updateSettings { $0.cloud = nil }
+  }
+
+  public func sync() async throws -> CloudSyncReport {
+    CloudSyncReport()
+  }
+
+  public func connectServer(_ address: String, token: String) async throws {
+    let url = try CloudSettings.serverAddress(address)
+    guard var cloud = try await library.settings().cloud else {
+      throw SpacesError.cloud("Connect your storage first.")
+    }
+    cloud.serverURL = url.absoluteString
+    let saved = cloud
+    try await secrets.setAPIKey(token, host: url.host!.lowercased())
+    try await library.updateSettings { $0.cloud = saved }
+  }
+
+  public func disconnectServer() async throws {
+    if let host = try? await library.settings().cloud?.server()?.host {
+      try await secrets.setAPIKey(nil, host: host.lowercased())
+    }
+    try await library.updateSettings { $0.cloud?.serverURL = nil }
+  }
+
+  public func share(_ meeting: Meeting.ID) async throws -> URL {
+    guard let server = try await library.settings().cloud?.server() else {
+      throw SpacesError.cloud("Connect your own server in Settings to share meetings.")
+    }
+    let shared = try await library.updateMeeting(meeting) { meeting in
+      meeting.share = MeetingShare(token: meeting.share?.token ?? MeetingShare.newToken(), sharedAt: Date())
+    }
+    guard let token = shared?.share?.token else { throw SpacesError.notFound("The meeting") }
+    return server.appendingPathComponent("s").appendingPathComponent(token)
+  }
+
+  public func stopSharing(_ meeting: Meeting.ID) async throws {
+    try await library.updateMeeting(meeting) { $0.share = nil }
   }
 }
 
