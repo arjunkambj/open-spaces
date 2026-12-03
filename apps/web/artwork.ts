@@ -1,5 +1,6 @@
-// Pictures made from the app's own files while the site is built: the browser-tab icons, the
-// social preview image, and every app picture in several widths as AVIF and WebP.
+// Pictures made while the site is built: the browser-tab icons and the header logo (from the
+// site's logo symbol, src/images/mark.png), the social preview image, and every app picture in
+// several widths as AVIF and WebP.
 // `artwork()` is a Vite plugin. In `vite dev` it makes each file the first time it is asked
 // for; in `vite build` it adds them all to the files of the site.
 
@@ -12,16 +13,17 @@ import { hero, site } from "./src/content.ts";
 import { type Picture, pictureFormats, pictureUrl, pictures, widthsOf } from "./src/pictures.ts";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
-const appIcon = resolve(root, "../../assets/icon-1024.png");
+const mark = resolve(root, "src/images/mark.png");
 const source = (picture: Picture, scheme: string) => resolve(root, `src/images/${picture.name}-${scheme}.png`);
 
-const paper = "#ffffff"; // the app's panel white
-const ink = "#0d0d0d"; // the app's ink
-const quiet = "#5d5d5d"; // the app's secondary grey
+const paper = "#ffffff"; // the page
+const ink = "#1c1b18"; // the page's ink
+const quiet = "#6b665c"; // the page's muted text
+const lime = "#e4fa9a"; // the page's lime band
 
-/** The app icon as a square PNG. With `background`, the clear corners are filled in. */
+/** The logo symbol as a square PNG. With `background`, the clear parts are filled in. */
 function iconPng(size: number, background?: string): Promise<Buffer> {
-  const icon = sharp(appIcon).resize(size, size);
+  const icon = sharp(mark).resize(size, size);
   return (background ? icon.flatten({ background }) : icon).png().toBuffer();
 }
 
@@ -44,8 +46,8 @@ async function faviconIco(): Promise<Buffer> {
 async function socialImage(): Promise<Buffer> {
   const width = 1200;
   const height = 630;
-  // The top of the app window, running off the bottom edge.
-  const shot = { left: 80, top: 280, width: 1040, height: height - 280 };
+  // The top of the app window, sitting on a lime panel and running off the bottom edge.
+  const shot = { left: 130, top: 300, width: 940, height: height - 300 };
   const corners = Buffer.from(
     `<svg width="${shot.width}" height="${shot.height}"><rect width="${shot.width}" height="${shot.height + 40}" rx="20"/></svg>`,
   );
@@ -56,18 +58,19 @@ async function socialImage(): Promise<Buffer> {
     .png()
     .toBuffer();
   const sans = "'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif";
+  const serif = "Georgia, 'Times New Roman', 'DejaVu Serif', serif";
   const words = Buffer.from(
     `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
-      <text x="176" y="118" font-family="${sans}" font-size="44" font-weight="700" fill="${ink}">${site.name}</text>
-      <text x="80" y="212" font-family="${sans}" font-size="34" fill="${quiet}">${hero.headline} Voice dictation and meeting notes for Mac.</text>
-      <rect x="${shot.left - 1}" y="${shot.top - 1}" width="${shot.width + 2}" height="${shot.height + 40}" rx="21" fill="none" stroke="${ink}" stroke-opacity="0.14" stroke-width="2"/>
+      <rect x="40" y="250" width="${width - 80}" height="${height}" rx="40" fill="${lime}"/>
+      <text x="170" y="122" font-family="${serif}" font-size="56" font-weight="700" letter-spacing="-1.5" fill="${ink}">${site.wordmark}</text>
+      <text x="80" y="206" font-family="${sans}" font-size="32" fill="${quiet}">${hero.headline} Voice dictation and meeting notes for Mac.</text>
     </svg>`,
   );
   return sharp({ create: { width, height, channels: 3, background: paper } })
     .composite([
-      { input: await iconPng(88), left: 76, top: 58 },
-      { input: window, left: shot.left, top: shot.top },
       { input: words, left: 0, top: 0 },
+      { input: await iconPng(76), left: 80, top: 62 },
+      { input: window, left: shot.left, top: shot.top },
     ])
     .png({ compressionLevel: 9 })
     .toBuffer();
@@ -79,6 +82,7 @@ function makers(): Map<string, () => Promise<Buffer>> {
     ["favicon.ico", faviconIco],
     ["icon.png", () => iconPng(192)],
     ["brand.png", () => iconPng(96)],
+    ["mark.png", () => iconPng(512)],
     ["apple-touch-icon.png", () => iconPng(180, paper)],
     ["og.png", socialImage],
   ]);

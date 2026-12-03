@@ -22,7 +22,7 @@ export const Route = createRootRoute({
         { name: "description", content: site.description },
         ...(missing ? [{ name: "robots", content: "noindex" }] : []),
         { name: "theme-color", content: "#ffffff", media: "(prefers-color-scheme: light)" },
-        { name: "theme-color", content: "#0d0d0d", media: "(prefers-color-scheme: dark)" },
+        { name: "theme-color", content: "#121210", media: "(prefers-color-scheme: dark)" },
         { property: "og:type", content: "website" },
         { property: "og:site_name", content: site.name },
         { property: "og:title", content: title },

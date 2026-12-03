@@ -36,7 +36,7 @@ pnpm --filter @open-spaces/web run check:site    # the live site: links, files, 
 
 Every word on the page is in one file: [`src/content.ts`](src/content.ts). Edit the text there and run `pnpm web` to see it.
 
-The page has one idea: what you say, and what lands. The top shows a spoken line in monospace, with the "um" and "uh" struck out, and the clean sentence it becomes, set large in a book serif. That sentence is also a row in the Home picture below it, so keep the two the same. Words that people say are set in monospace; words Spaces writes, and the headings, are set in the serif.
+The page has one idea: what you say, and what lands. The top has the headline on the left; on the right, the app window sits among a few playful shapes, with a card in front: a spoken line in monospace, the "um" and "uh" struck out, and the clean sentence it becomes, set in a book serif. That sentence is also a row in the Home picture behind it, so keep the two the same. Words that people say are set in monospace; words Spaces writes, and the headings, are set in the serif.
 
 Keep it plain English: short sentences, everyday words. Say only what is true of the app as it ships. The root [README](../../README.md) is the reference for that.
 
@@ -48,8 +48,8 @@ The line for connecting an AI agent, and the tool names in the Agents section, a
 | --- | --- | --- |
 | The app window at the top | `src/images/home-light.png`, `home-dark.png` | The Mac app's own snapshot tool, screen `mac-hub-home` |
 | The meeting | `src/images/meeting-light.png`, `meeting-dark.png` | The shared snapshot tool, screen `meeting-notes` |
-| The app icon, the browser-tab icons | `../../assets/icon-1024.png` | The app's icon. Nothing to copy: the next build picks up a new one |
-| The picture shown when the link is shared | made by `artwork.ts` | The icon, the window picture and two lines of text |
+| The logo symbol, the browser-tab icons | `src/images/mark.png` | The site's logo: coloured stacked pills, first drawn with an image generator, then recoloured. Nothing to copy: the next build picks up a new one |
+| The picture shown when the link is shared | made by `artwork.ts` | The logo, the window picture and two lines of text |
 | The small pill with moving bars | `src/components/Pill.tsx` | Drawn with CSS |
 
 To make fresh pictures of the app, with no window opened (see "Commands" in [AGENTS.md](../../AGENTS.md)):
@@ -61,7 +61,7 @@ cd packages/ui && ../../scripts/swiftw run spaces-snapshots <folder>            
 
 Copy the light and the dark picture over the files above. Both must have the same size. All pictures show made-up sample data; keep it that way.
 
-[`artwork.ts`](artwork.ts) is a small Vite plugin, using `sharp`, that makes each app picture in several widths as AVIF and WebP (the list is in [`src/pictures.ts`](src/pictures.ts)); the browser takes the one that fits, light or dark. It also makes `favicon.ico`, `icon.png`, `apple-touch-icon.png`, the icon in the header (`brand.png`) and the share picture (`og.png`). In `pnpm web` it makes each file the first time it is asked for; in `pnpm web:build` it adds them all to `dist/client`.
+[`artwork.ts`](artwork.ts) is a small Vite plugin, using `sharp`, that makes each app picture in several widths as AVIF and WebP (the list is in [`src/pictures.ts`](src/pictures.ts)); the browser takes the one that fits, light or dark. It also makes `favicon.ico`, `icon.png`, `apple-touch-icon.png`, the logo in the header (`brand.png`) and the footer (`mark.png`), and the share picture (`og.png`). In `pnpm web` it makes each file the first time it is asked for; in `pnpm web:build` it adds them all to `dist/client`.
 
 ## The typeface
 
@@ -167,7 +167,7 @@ src/fonts/           the serif typeface
 src/images/          pictures of the app
 ```
 
-The look follows the app: black and white with neutral greys, no accent colour, few boxes. See [`packages/ui/COMPONENTS.md`](../../packages/ui/COMPONENTS.md). The only motion is CSS: the pill's bars, and the words at the top arriving once. People who ask their system for less motion see the finished state at once.
+The look is playful and flat: a white page, black buttons with white words, big serif headings on the left, and soft colour fills (lime first, then violet, sky and mint) in place of lines and shadows. Nothing on the page has a border or a drop shadow. The colours are at the top of `src/styles/global.css`. The logo is the stacked-pills symbol next to the name written "spaces". The only motion is CSS: the pill's bars, and the words at the top arriving once. People who ask their system for less motion see the finished state at once.
 
 ## Licence
 
