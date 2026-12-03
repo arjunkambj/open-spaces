@@ -20,8 +20,10 @@ public struct MenuEntry: Equatable, Sendable {
     /// Keep the resting pill out of sight for an hour, or bring it back.
     case hidePill
     case showPill
-    /// Put the pill back at the middle of the bottom edge.
-    case resetPillPosition
+    /// Turn off "Show the floating pill" in Settings.
+    case turnOffPill
+    /// Move the pill to one of its named spots on the display it is on.
+    case movePill(PillPosition)
     case quit
   }
 
@@ -118,21 +120,22 @@ public enum MenuBarContent {
   ) -> [MenuEntry] {
     let settings = model.settings
     let isHidden = controls.pillHiddenUntil.map { $0 > Date() } ?? false
-    var entries = [
+    let current = PillPosition(controls.pillSpots.spot)
+    let spots = PillPosition.allCases.map { position in
+      MenuEntry(position.title, .action(.movePill(position)), isChecked: position == current)
+    }
+    return [
+      MenuEntry("Move To", .submenu(spots)),
+      .separator,
       isHidden
         ? MenuEntry("Show the Pill Again", .action(.showPill))
-        : MenuEntry("Hide for an Hour", .action(.hidePill))
-    ]
-    // Only once it was moved: until then there is nothing to put back.
-    if controls.pillSpots.isMoved {
-      entries.append(MenuEntry("Reset Pill Position", .action(.resetPillPosition)))
-    }
-    return entries + [
-      MenuEntry("Settings…", .action(.openSettings)),
+        : MenuEntry("Hide for an Hour", .action(.hidePill)),
+      MenuEntry("Hide the Pill", .action(.turnOffPill)),
       .separator,
       MenuEntry("Microphone", .submenu(microphoneEntries(microphones, chosen: settings.microphoneID))),
       .separator,
       MenuEntry("Open Spaces", .action(.openHub)),
+      MenuEntry("Settings…", .action(.openSettings)),
       MenuEntry(
         "Paste Last Transcript",
         .action(.pasteLast),
@@ -152,7 +155,8 @@ public enum MenuBarContent {
     case .pickMicrophone(let id): model.update { $0.microphoneID = id }
     case .hidePill: controls.hidePill(for: .seconds(3600))
     case .showPill: controls.hidePill(for: nil)
-    case .resetPillPosition: controls.pillSpots.reset()
+    case .turnOffPill: model.update { $0.showPill = false }
+    case .movePill(let position): controls.pillSpots.move(to: position.spot)
     case .quit: NSApplication.shared.terminate(nil)
     }
   }

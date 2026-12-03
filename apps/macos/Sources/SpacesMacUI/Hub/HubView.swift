@@ -201,23 +201,6 @@ struct Sidebar: View {
   }
 }
 
-/// The row of Settings that puts the floating pill back where it started. The hub hands it to
-/// the settings screen, which shows it under "Show the floating pill".
-struct PillPositionRow: View {
-  @Environment(MacControls.self) private var controls
-
-  var body: some View {
-    SettingRow(
-      "Pill position",
-      description: "Drag the pill to any edge of the screen. At the left or right it stands upright."
-    ) {
-      Button("Reset pill position") { controls.pillSpots.reset() }
-        .buttonStyle(.spaces(.secondary, size: .small))
-        .disabled(!controls.pillSpots.isMoved)
-    }
-  }
-}
-
 /// The row of Settings that chooses light, dark or the Mac's own look. The hub hands it to the
 /// settings screen, which shows it under "App".
 struct AppearanceRow: View {
