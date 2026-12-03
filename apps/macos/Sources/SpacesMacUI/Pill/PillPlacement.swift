@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Observation
@@ -26,6 +27,56 @@ public struct PillSpot: Codable, Equatable, Sendable {
   public static let home = PillSpot(edge: .bottom, along: 0.5)
 }
 
+/// The eight spots the pill can be sent to with a click (in Settings or the pill's menu):
+/// the two corners and the middle of the top and bottom edges, and the middle of each side.
+public enum PillPosition: String, CaseIterable, Sendable {
+  case topLeft, topMiddle, topRight, leftSide, rightSide, bottomLeft, bottomMiddle, bottomRight
+
+  /// The name people see, such as "Top left".
+  public var title: String {
+    switch self {
+    case .topLeft: "Top left"
+    case .topMiddle: "Top middle"
+    case .topRight: "Top right"
+    case .leftSide: "Left side"
+    case .rightSide: "Right side"
+    case .bottomLeft: "Bottom left"
+    case .bottomMiddle: "Bottom middle"
+    case .bottomRight: "Bottom right"
+    }
+  }
+
+  public var spot: PillSpot {
+    switch self {
+    case .topLeft: PillSpot(edge: .top, along: Self.nearStart)
+    case .topMiddle: PillSpot(edge: .top, along: 0.5)
+    case .topRight: PillSpot(edge: .top, along: Self.nearEnd)
+    case .leftSide: PillSpot(edge: .left, along: 0.5)
+    case .rightSide: PillSpot(edge: .right, along: 0.5)
+    case .bottomLeft: PillSpot(edge: .bottom, along: Self.nearStart)
+    case .bottomMiddle: .home
+    case .bottomRight: PillSpot(edge: .bottom, along: Self.nearEnd)
+    }
+  }
+
+  /// The named spot a pill at `spot` is at, or `nil` when it was dragged somewhere else.
+  public init?(_ spot: PillSpot) {
+    guard
+      let match = Self.allCases.first(where: {
+        $0.spot.edge == spot.edge && abs($0.spot.along - spot.along) <= Self.sameSpot
+      })
+    else { return nil }
+    self = match
+  }
+
+  /// A corner spot: a little in from the end of the edge, so the pill sits clear of the corner
+  /// on any screen. (`PillPlacement` never lets it closer than `cornerMargin` anyway.)
+  private static let nearStart = 0.05
+  private static let nearEnd = 1 - nearStart
+  /// A dragged pill this close to a named spot (about 1% of the edge) counts as on it.
+  private static let sameSpot = 0.01
+}
+
 /// One display, as far as placing the pill goes. Measured the way macOS measures screens:
 /// in points, from the bottom left, with y going up.
 public struct PillScreen: Equatable, Sendable {
@@ -44,6 +95,16 @@ public struct PillScreen: Equatable, Sendable {
     if usable.maxY > ceiling, ceiling > usable.minY { usable.size.height = ceiling - usable.minY }
     self.usable = usable
   }
+
+  /// A display as macOS reports it right now.
+  @MainActor
+  public init(_ screen: NSScreen) {
+    self.init(frame: screen.frame, visibleFrame: screen.visibleFrame, topInset: screen.safeAreaInsets.top)
+  }
+
+  /// The displays connected right now, in the order macOS lists them.
+  @MainActor
+  public static var connected: [PillScreen] { NSScreen.screens.map(PillScreen.init) }
 }
 
 /// Where the pill goes. Pure arithmetic: no screens, windows or pointer are asked, so every
@@ -233,15 +294,20 @@ public struct PillMemory: Codable, Equatable, Sendable {
 
 /// Where the user put the pill, kept between launches.
 ///
-/// The pill's window reads the spot for the displays that are connected and writes a new
-/// one after a drag. Settings and the pill's menu call `reset()`.
+/// The pill's window reads the spot for the displays that are connected, writes a new one
+/// after a drag and says where it docked the pill (`docked`). Settings and the pill's menu
+/// call `move(to:)` and `reset()`; the window follows at once.
 @MainActor
 @Observable
 public final class PillSpots {
   /// Every remembered spot. Changes when the pill is moved or put back.
   public private(set) var memory: PillMemory
+  /// Where the pill is docked now. `PillSpot.home` until the pill's window says otherwise.
+  public private(set) var spot = PillSpot.home
 
   @ObservationIgnored private let defaults: UserDefaults?
+  /// The frame of the display the pill is on, or `nil` while there is no pill window.
+  @ObservationIgnored private var display: CGRect?
   private static let key = "pill.spots"
 
   /// - defaults: where the spots are kept, or `nil` to keep nothing (demo, snapshots).
@@ -258,6 +324,20 @@ public final class PillSpots {
   public func remember(_ spot: PillSpot, onScreen index: Int, among screens: [PillScreen]) {
     memory.remember(spot, onScreen: index, among: screens)
     save()
+  }
+
+  /// Moves the pill to `spot` on the display it is on now, and remembers it there, as if it
+  /// had been dragged there. Does nothing while there is no pill window.
+  public func move(to spot: PillSpot) {
+    let screens = PillScreen.connected
+    guard let display, let index = screens.firstIndex(where: { $0.frame == display }) else { return }
+    remember(spot, onScreen: index, among: screens)
+  }
+
+  /// The pill's window docked the pill at `spot` on the display with the frame `display`.
+  public func docked(_ spot: PillSpot, onDisplay display: CGRect) {
+    self.display = display
+    if spot != self.spot { self.spot = spot }
   }
 
   /// Puts the pill back at the middle of the bottom edge, for every arrangement of displays.

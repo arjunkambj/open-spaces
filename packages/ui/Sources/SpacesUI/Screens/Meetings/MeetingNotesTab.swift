@@ -3,7 +3,8 @@ import SpacesEngine
 import SwiftUI
 
 /// The Notes tab: what the language model wrote about the meeting, the action items as a
-/// checklist, and the questions asked about it.
+/// checklist, and the questions asked about it. When the user typed notes of their own, the
+/// lines that came from them stand out and the ones Spaces added are quieter.
 struct MeetingNotesTab: View {
   let meeting: Meeting
   let phase: MeetingPhase
@@ -17,6 +18,7 @@ struct MeetingNotesTab: View {
 
   var body: some View {
     if let notes = meeting.notes {
+      let own = Self.ownLines(of: meeting.userNotes, in: notes)
       if phase == .processing {
         MeetingProgressNote(
           title: "Writing the notes again…",
@@ -32,12 +34,17 @@ struct MeetingNotesTab: View {
         }
       }
       if !notes.keyPoints.isEmpty {
-        PageSection("Key points") { MeetingBullets(lines: notes.keyPoints) }
+        PageSection("Key points") { MeetingBullets(lines: notes.keyPoints, own: own) }
       }
       if !notes.decisions.isEmpty {
-        PageSection("Decisions") { MeetingBullets(lines: notes.decisions) }
+        PageSection("Decisions") { MeetingBullets(lines: notes.decisions, own: own) }
       }
-      MeetingActionItems(items: notes.actionItems, edit: edit, onDelete: onDeleteItem)
+      MeetingActionItems(items: notes.actionItems, own: own, edit: edit, onDelete: onDeleteItem)
+      if !own.isEmpty {
+        Text("Lines from your own notes stand out. Spaces added the rest.")
+          .spacesText(.caption)
+          .fixedSize(horizontal: false, vertical: true)
+      }
     } else {
       missing
     }
@@ -51,6 +58,14 @@ struct MeetingNotesTab: View {
         }
       }
     }
+  }
+
+  /// The user's typed lines, or none when no line of the notes came from them: then nothing
+  /// is greyed out, as there is nothing to tell apart.
+  private static func ownLines(of userNotes: String, in notes: MeetingNotes) -> [[String]] {
+    let own = MeetingsLogic.ownLines(in: userNotes)
+    let lines = notes.keyPoints + notes.decisions + notes.actionItems.map(\.text)
+    return lines.contains(where: { MeetingsLogic.isOwn($0, among: own) }) ? own : []
   }
 
   /// What stands in for notes that are not there, and why they are not.
@@ -95,18 +110,25 @@ struct MeetingNotesTab: View {
 
 private struct MeetingBullets: View {
   let lines: [String]
+  /// The lines the user typed, from `MeetingsLogic.ownLines`. Empty when none of the notes came from them.
+  let own: [[String]]
 
   var body: some View {
     VStack(alignment: .leading, spacing: Spaces.Space.s) {
       ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+        let isOwn = !own.isEmpty && MeetingsLogic.isOwn(line, among: own)
         HStack(alignment: .firstTextBaseline, spacing: Spaces.Space.m) {
           Text("•")
             .spacesText(.body, color: Spaces.Color.textTertiary)
             .accessibilityHidden(true)
           Text(line)
-            .spacesText(.body)
+            .spacesText(
+              isOwn ? .bodyStrong : .body,
+              color: own.isEmpty || isOwn ? nil : Spaces.Color.textSecondary
+            )
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(isOwn ? "From your notes: \(line)" : line)
         }
       }
     }
@@ -139,6 +161,8 @@ private struct MeetingSkeleton: View {
 /// The action items as a checklist that can be ticked, reworded, added to and trimmed.
 private struct MeetingActionItems: View {
   let items: [ActionItem]
+  /// The lines the user typed, from `MeetingsLogic.ownLines`. Empty when none of the notes came from them.
+  let own: [[String]]
   let edit: (@escaping @Sendable (inout Meeting) -> Void) -> Void
   let onDelete: (ActionItem) -> Void
 
@@ -149,7 +173,7 @@ private struct MeetingActionItems: View {
       VStack(alignment: .leading, spacing: Spaces.Space.m) {
         if !items.isEmpty {
           CardList(items) { item in
-            MeetingActionItemRow(item: item) {
+            MeetingActionItemRow(item: item, own: own) {
               change(item.id) { $0.done = !item.done }
             } onRename: { text in
               change(item.id) { $0.text = text }
@@ -196,6 +220,7 @@ private struct MeetingActionItems: View {
 
 private struct MeetingActionItemRow: View {
   let item: ActionItem
+  let own: [[String]]
   let onToggle: () -> Void
   let onRename: (String) -> Void
   let onDelete: () -> Void
@@ -206,6 +231,8 @@ private struct MeetingActionItemRow: View {
   @FocusState private var isFocused: Bool
 
   var body: some View {
+    let isOwn = !own.isEmpty && MeetingsLogic.isOwn(item.text, among: own)
+    let state = item.done ? "Done" : "Not done"
     HStack(alignment: .center, spacing: Spaces.Space.m) {
       Button(action: onToggle) {
         Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
@@ -214,14 +241,14 @@ private struct MeetingActionItemRow: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(item.done ? "Done: \(item.text)" : "Not done: \(item.text)")
+      .accessibilityLabel(isOwn ? "From your notes: \(state): \(item.text)" : "\(state): \(item.text)")
       .accessibilityHint(item.done ? "Marks it as not done" : "Marks it as done")
       MeetingInlineText(
         text: item.text,
-        style: .body,
-        color: item.done ? Spaces.Color.textSecondary : nil,
+        style: isOwn && !item.done ? .bodyStrong : .body,
+        color: item.done || !(own.isEmpty || isOwn) ? Spaces.Color.textSecondary : nil,
         isStruckThrough: item.done,
-        label: "Action item",
+        label: isOwn ? "From your notes: action item" : "Action item",
         onCommit: onRename
       )
       if let owner = item.owner, !owner.isEmpty { Badge(owner) }

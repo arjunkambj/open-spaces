@@ -37,7 +37,7 @@ Spaces is an independent open-source project. It is not affiliated with Wispr Fl
 
 - **Record a meeting.** It records your microphone and what your Mac plays, so both sides of a call are captured.
 - **Transcript with speakers.** Your lines are marked "Me". On a Mac, with OpenAI, the other voices on the call are told apart as "Speaker 1", "Speaker 2" and so on. The AI notes give a voice its name when the talk makes it plain ("thanks, Priya"), and you can rename any speaker by clicking their name. With a server of your own, everyone else is "Others".
-- **AI notes.** A summary, key points, decisions and action items, written when the meeting ends.
+- **AI notes.** A summary, key points, decisions and action items, written when the meeting ends. The AI is asked to keep each line you typed in My notes word for word, and the lines it kept stand out from what Spaces added.
 - **Ask about a meeting.** Ask a question and get an answer from that meeting's transcript and notes.
 - **Markdown export.** Copy, share or save a meeting as a Markdown file.
 - **Safe from a crash.** If the app closes in the middle of a meeting, the audio is kept. The next time you open the app, it finishes the meeting from that audio.
@@ -96,7 +96,7 @@ Out of the box, Spaces asks for the model `gpt-live-transcribe` to turn speech i
 
 **Music goes quiet while you talk.** While you hold the key, the Mac's sound is muted, and it comes back when you let go. You can turn this off in Settings.
 
-**What leaves your device.** Your audio and the text made from it. To get spelling and style right, a few more things go along: your name, your dictionary words, and the name of the app you are typing into. Command mode also sends the text you selected. Meeting notes and questions send that meeting's title, transcript and notes. All of it goes only to OpenAI, or to the server you chose instead. If you picked a Grok or Gemini model, that work (audio, text or both) goes to xAI or Google instead. If you picked a Claude model, the text work (not your audio) goes to Anthropic. If you picked `codex` or `claude-code`, Spaces hands the text work to that app on your Mac, and that app sends it to OpenAI or Anthropic.
+**What leaves your device.** Your audio and the text made from it. To get spelling and style right, a few more things go along: your name, your dictionary words, and the name of the app you are typing into. Command mode also sends the text you selected. Meeting notes and questions send that meeting's title, transcript and notes, including the notes you typed. All of it goes only to OpenAI, or to the server you chose instead. If you picked a Grok or Gemini model, that work (audio, text or both) goes to xAI or Google instead. If you picked a Claude model, the text work (not your audio) goes to Anthropic. If you picked `codex` or `claude-code`, Spaces hands the text work to that app on your Mac, and that app sends it to OpenAI or Anthropic.
 
 If you turn on the optional copy in your own storage (see [Use it on more than one Mac](#use-it-on-more-than-one-mac)), your dictionary, snippets, tasks and finished meetings also go to the storage you connected. Never your audio, keys or settings. If you also connect your own Cloudflare server, the Mac talks to it too, and a meeting you share has its notes (never the transcript or audio) saved in your bucket as a web page.
 

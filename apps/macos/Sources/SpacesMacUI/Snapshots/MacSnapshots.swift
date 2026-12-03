@@ -94,6 +94,9 @@ public enum MacSnapshots {
       SnapshotCase("mac-menu", canvas: .custom(width: 640, height: 380)) {
         PartMock { MenuMock() }
       },
+      SnapshotCase("mac-pill-position", canvas: .custom(width: 720, height: 560)) {
+        PillPositionMock()
+      },
     ]
   }
 
@@ -248,6 +251,24 @@ private struct MenuMock: View {
       MenuPreview(entries: MenuBarContent.microphoneEntries(microphones, chosen: nil))
         .padding(.top, 118)
     }
+  }
+}
+
+/// The Settings row for where the pill sits: at home, at a named spot, and dragged off the
+/// named spots (none is lit). Each row has its own controls, so each has its own pill.
+private struct PillPositionMock: View {
+  var body: some View {
+    let cases: [PillSpot] = [.home, PillPosition.topRight.spot, PillSpot(edge: .left, along: 0.3)]
+    VStack(spacing: Spaces.Space.m) {
+      ForEach(Array(cases.enumerated()), id: \.offset) { _, spot in
+        Staged(prepare: { _, controls in controls.pillSpots.docked(spot, onDisplay: .zero) }) { _ in
+          Card(padding: 0) { PillPositionRow() }
+        }
+      }
+    }
+    .padding(Spaces.Space.xl)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    .background(Spaces.Color.panel)
   }
 }
 

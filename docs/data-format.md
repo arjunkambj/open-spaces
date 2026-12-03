@@ -480,7 +480,8 @@ Those keys are required. These are optional:
 - To rename a speaker, change `speaker` on every one of their segments, and `owner` on every
   action item that names them. Never use `me` or `others` as a name.
 - `notes` holds the AI notes. It is missing until they have been written.
-- `userNotes` is your own free-form Markdown.
+- `userNotes` is your own free-form Markdown. When the AI notes are written, the model is
+  asked to keep each of its lines word for word as a key point, decision or action item.
 - `share` is there only while the meeting is shared (see "Your own Cloudflare server" in
   [cloud.md](cloud.md)): `{"sharedAt": "2026-11-16T16:00:00Z", "token": "<32 characters>"}`. The
   token is the secret part of the link, `<server>/s/<token>`. It is also the name of the
