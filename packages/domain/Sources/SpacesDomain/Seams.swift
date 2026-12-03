@@ -121,6 +121,86 @@ public protocol SecretStore: Sendable {
   /// Saves `key` as the key for `host`, replacing the key saved for that host before. Keys
   /// of other hosts stay. Pass `nil` (or an empty key) to remove the key of `host`.
   func setAPIKey(_ key: String?, host: String) async throws
+  /// The passphrase that locks the files copied to the user's cloud storage
+  /// (`CloudSettings.locked`). It is never sent anywhere. `nil` when none is saved.
+  func cloudPassphrase() async throws -> String?
+  /// Saves `passphrase`, replacing the one saved before. Pass `nil` (or an empty one) to remove it.
+  func setCloudPassphrase(_ passphrase: String?) async throws
+}
+
+// MARK: - Cloud
+
+/// A copy of the library in cloud storage the user owns: one bucket that speaks the S3 API
+/// (Cloudflare R2, Amazon S3, Backblaze B2...), shared by every Mac connected to it.
+///
+/// This Mac's data folder stays the main copy, and Spaces works the same with no connection.
+/// Copied: dictionary words, snippets, daily tasks and finished meetings (`meeting.json`, with
+/// transcript and notes). Never copied: settings, keys, dictation history and audio. A meeting
+/// that is still being recorded or processed is copied once it is finished.
+///
+/// When the same thing was changed on two Macs between rounds, both changes are kept where they
+/// touch different parts (two tasks, a title and a tag); where they touch the same part, this
+/// Mac's change wins. A delete on one Mac is a delete everywhere, unless the other Mac changed
+/// that thing since: then it stays.
+///
+/// With `CloudSettings.locked`, every file is locked on this Mac with the user's passphrase
+/// before it is sent, so the storage company cannot read it.
+public protocol CloudStore: Sendable {
+  /// Checks that the bucket in `cloud` can be reached with `secretKey`, sets it up the first
+  /// time it is used, then saves `cloud` in the settings, `secretKey` for the endpoint's host and
+  /// `passphrase` in the `SecretStore`. A new bucket is locked when `passphrase` is given; a
+  /// bucket that was set up locked needs the same passphrase, and one set up unlocked takes
+  /// none. `cloud.locked` is set from the bucket. The next `sync` merges this Mac's library with
+  /// the bucket's, deleting nothing on either side.
+  ///
+  /// Throws `SpacesError.cloud` with a plain message when anything does not fit (the address,
+  /// the keys, the bucket's name, the passphrase). Nothing is saved then.
+  func connect(_ cloud: CloudSettings, secretKey: String, passphrase: String?) async throws
+  /// Stops copying: forgets the bucket, its keys, the passphrase and what was copied when.
+  /// The bucket and everything on this Mac stay as they are.
+  func disconnect() async throws
+  /// Runs one round both ways: brings in what other Macs changed and sends what changed here.
+  /// Does nothing and returns an empty report when no bucket is set. Two rounds never run at
+  /// once: a call made during a round waits for it, then runs its own.
+  ///
+  /// Throws `SpacesError.cloud` when the bucket cannot be reached or refuses this Mac. A round
+  /// that fails part way loses nothing: the next one carries on.
+  func sync() async throws -> CloudSyncReport
+
+  /// Checks that the user's own Spaces server at `address` (see `CloudSettings.serverURL`)
+  /// answers to `token` and reads this same bucket, then saves the address in the settings and
+  /// `token` for its host. Needs a connected bucket. Throws `SpacesError.cloud` with a plain
+  /// message when anything does not fit; nothing is saved then.
+  func connectServer(_ address: String, token: String) async throws
+  /// Forgets the server and its password. Pages shared before stay in the bucket until they
+  /// are stopped; the server keeps serving them.
+  func disconnectServer() async throws
+  /// Publishes the notes of a finished meeting as a read-only page on the user's server, and
+  /// returns its address. The page shows the title, date, AI notes, action items and the
+  /// user's own notes; never the transcript or audio. It is never locked, even in a locked
+  /// bucket. Sharing a meeting that is shared already writes the page again, at the same
+  /// address. Throws `SpacesError.cloud` when no server is connected or the bucket cannot be
+  /// reached.
+  func share(_ meeting: Meeting.ID) async throws -> URL
+  /// Takes a meeting's page down, so its link stops working. Does nothing for a meeting that is
+  /// not shared.
+  func stopSharing(_ meeting: Meeting.ID) async throws
+}
+
+/// What one round of `CloudStore.sync()` did.
+public struct CloudSyncReport: Sendable, Equatable {
+  /// How many files were sent to the bucket and how many were brought in from it (or deleted
+  /// on one side because they were deleted on the other).
+  public var sent: Int
+  public var received: Int
+  /// When the round ended.
+  public var finishedAt: Date
+
+  public init(sent: Int = 0, received: Int = 0, finishedAt: Date = Date()) {
+    self.sent = sent
+    self.received = received
+    self.finishedAt = finishedAt
+  }
 }
 
 // MARK: - Transcription
@@ -487,6 +567,8 @@ public enum SpacesError: Error, Sendable, Equatable, LocalizedError {
   /// A tool on this Mac that does the text work (see `LocalAgent`) could not be run, or did
   /// not answer. The text says why, as the end of a sentence.
   case localAgent(LocalAgent, String)
+  /// The user's cloud storage (`CloudStore`) could not be used. The text says why, plainly.
+  case cloud(String)
 
   public var errorDescription: String? {
     switch self {
@@ -509,6 +591,7 @@ public enum SpacesError: Error, Sendable, Equatable, LocalizedError {
     case .invalidInput(let detail): detail
     case .provider(let provider, let error): SpacesError.message(error, from: provider)
     case .localAgent(let agent, let detail): "\(agent.name) could not do the text work: \(detail)"
+    case .cloud(let detail): detail
     }
   }
 

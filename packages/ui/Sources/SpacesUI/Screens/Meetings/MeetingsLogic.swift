@@ -97,6 +97,15 @@ enum MeetingsLogic {
     }
   }
 
+  /// What the delete dialog says. A shared meeting's link stops working too.
+  static func deleteWarning(_ meeting: Meeting?) -> String {
+    let warning =
+      "“\(meeting?.title ?? "This meeting")” is removed from this device with its recording, "
+      + "transcript and notes. This cannot be undone."
+    guard meeting?.share != nil else { return warning }
+    return warning + " Its share link stops working."
+  }
+
   /// What is wrong with the meeting, if anything the user can act on.
   static func problem(of meeting: Meeting, phase: MeetingPhase) -> MeetingProblem? {
     switch phase {
@@ -140,7 +149,7 @@ enum MeetingsLogic {
   }
 
   /// How the meeting engine starts the failure of a meeting whose notes could not be written.
-  static let notesFailure = "The notes could not be written."
+  static let notesFailure = Meeting.notesFailurePrefix
 
   /// Splits a message into its first sentence, used as a title, and the rest.
   static func notice(_ text: String) -> (title: String, message: String?) {

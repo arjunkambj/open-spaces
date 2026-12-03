@@ -181,7 +181,8 @@ final class MeetingIndex {
     }
   }
 
-  private static let trashPrefix = ".trash-"
+  /// Folders with this prefix are meetings being deleted. `BucketCloudStore` deletes the same way.
+  static let trashPrefix = ".trash-"
 
   // MARK: Inside
 

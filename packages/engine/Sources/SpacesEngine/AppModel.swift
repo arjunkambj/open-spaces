@@ -46,6 +46,8 @@ public final class AppModel {
   public struct Dependencies {
     public var library: any Library
     public var secrets: any SecretStore
+    /// The user's own cloud storage, which keeps a copy of the library for their other Macs.
+    public var cloud: any CloudStore
     public var capture: any AudioCapture
     public var transcriber: any Transcriber
     /// Writes dictated words while the person is still speaking, when the chosen model can.
@@ -66,6 +68,7 @@ public final class AppModel {
     public init(
       library: any Library,
       secrets: any SecretStore,
+      cloud: any CloudStore,
       capture: any AudioCapture,
       transcriber: any Transcriber,
       liveTranscriber: (any LiveTranscriber)? = nil,
@@ -79,6 +82,7 @@ public final class AppModel {
     ) {
       self.library = library
       self.secrets = secrets
+      self.cloud = cloud
       self.capture = capture
       self.transcriber = transcriber
       self.liveTranscriber = liveTranscriber
@@ -95,6 +99,7 @@ public final class AppModel {
   // Services
   public let library: any Library
   public let secrets: any SecretStore
+  public let cloud: any CloudStore
   public let capture: any AudioCapture
   public let permissions: any Permissions
   /// The calls on the calendar. `nil` where there is no calendar.
@@ -126,6 +131,11 @@ public final class AppModel {
   public private(set) var isLoaded = false
   /// The most recent error from `run`, for screens to show. Set to `nil` to dismiss.
   public var errorMessage: String?
+  /// How the copy in the user's cloud storage is doing. `.off` while none is connected.
+  /// A round that fails in the background shows here, not in `errorMessage`.
+  public var cloudSync: CloudSyncState { cloudSchedule.state }
+
+  private let cloudSchedule: CloudSchedule
 
   @ObservationIgnored private var observer: Task<Void, Never>?
   /// Looks again in a while while an agent is connected: a server that is stopped without
@@ -143,10 +153,15 @@ public final class AppModel {
   /// What the host was last told about "open at login" by a change made here, until that
   /// change is known to be stored.
   @ObservationIgnored private var launchAtLoginTold: Bool?
+  /// The finished meetings when the library last said meetings changed, to tell a change that
+  /// is copied from one that is not.
+  @ObservationIgnored private var finishedMeetings: [Meeting] = []
 
   public init(_ dependencies: Dependencies) {
     library = dependencies.library
     secrets = dependencies.secrets
+    cloud = dependencies.cloud
+    cloudSchedule = CloudSchedule(cloud: dependencies.cloud)
     capture = dependencies.capture
     permissions = dependencies.permissions
     calendar = dependencies.calendar
@@ -189,12 +204,15 @@ public final class AppModel {
       observer = Task { [weak self] in
         for await change in stream {
           await self?.refresh([change])
+          self?.noteCloudChange(change)
         }
       }
     }
     await refresh(Set(LibraryChange.allCases))
     await refreshKeyState()
     isLoaded = true
+    finishedMeetings = finishedMeetingList
+    followCloudSetting()
     if firstLoad { await dictation.recoverUnfinished() }
   }
 
@@ -317,11 +335,139 @@ public final class AppModel {
     await refreshKeyState()
   }
 
+  /// Connects the user's cloud storage (see `CloudStore.connect`), then copies the library
+  /// there at once and from then on. Throws `SpacesError.cloud` with a plain message when the
+  /// storage cannot be used; nothing is saved then.
+  public func connectCloud(_ cloud: CloudSettings, secretKey: String, passphrase: String?) async throws {
+    let wasOn = cloudSchedule.isOn
+    try await self.cloud.connect(cloud, secretKey: secretKey, passphrase: passphrase)
+    await refresh([.settings])
+    // The first round runs when copying starts; copying that was on already runs one more.
+    if wasOn { cloudSchedule.syncNow() } else { cloudSchedule.start() }
+  }
+
+  /// Stops copying to the user's cloud storage. The bucket and this Mac's library stay as they
+  /// are. Throws `SpacesError` when the connection could not be forgotten.
+  public func disconnectCloud() async throws {
+    try await cloud.disconnect()
+    cloudSchedule.stop()
+    await refresh([.settings])
+  }
+
+  /// Copies to and from the user's cloud storage now, or right after the round under way.
+  /// Does nothing while none is connected.
+  public func syncCloudNow() {
+    cloudSchedule.syncNow()
+  }
+
+  /// The user's own Spaces server (see `CloudSettings.serverURL`), or `nil` when none is
+  /// connected or its address cannot be used.
+  public var cloudServer: URL? {
+    (try? settings.cloud?.server()) ?? nil
+  }
+
+  /// Connects the user's own Spaces server at `address`, which must answer to `token` and read
+  /// the connected bucket. Throws `SpacesError.cloud` with a plain message when it does not;
+  /// nothing is saved then.
+  public func connectServer(_ address: String, token: String) async throws {
+    try await cloud.connectServer(address, token: token)
+    await refresh([.settings])
+  }
+
+  /// Forgets the user's own server and its password. Shared pages keep working until they are
+  /// stopped. Throws `SpacesError` when it could not be forgotten.
+  public func disconnectServer() async throws {
+    try await cloud.disconnectServer()
+    await refresh([.settings])
+  }
+
+  /// The password of the user's own server, to build the address AI tools use. `nil` when no
+  /// server is connected or its password is not saved on this Mac. Show it only when asked.
+  public func serverToken() async -> String? {
+    guard let host = cloudServer?.host?.lowercased() else { return nil }
+    return (try? await secrets.apiKey(for: host)) ?? nil
+  }
+
+  /// Publishes the notes of a finished meeting on the user's own server, or writes its page
+  /// again, and returns the link. Throws `SpacesError.cloud` when no server is connected or the
+  /// storage cannot be reached.
+  @discardableResult
+  public func shareMeeting(_ id: Meeting.ID) async throws -> URL {
+    let link = try await cloud.share(id)
+    await refresh([.meetings])
+    return link
+  }
+
+  /// Takes a meeting's page down, so its link stops working.
+  public func stopSharingMeeting(_ id: Meeting.ID) async throws {
+    try await cloud.stopSharing(id)
+    await refresh([.meetings])
+  }
+
+  /// Deletes a meeting from the library. A shared meeting's page is taken down first, so its
+  /// link stops working at once. When the page cannot be taken down (no connection, no server),
+  /// the meeting is deleted all the same, `errorMessage` says so, and the next sync removes the
+  /// page. Throws `SpacesError` when the meeting itself could not be deleted.
+  public func deleteMeeting(_ id: Meeting.ID) async throws {
+    var pageLeft = false
+    if (try? await library.meeting(id))?.share != nil {
+      do {
+        try await cloud.stopSharing(id)
+      } catch {
+        pageLeft = true
+      }
+    }
+    try await library.deleteMeeting(id)
+    if pageLeft {
+      // Only a sync with that bucket can take the page down later.
+      errorMessage = settings.cloud == nil ? Self.sharedPageLeftDisconnected : Self.sharedPageLeft
+    }
+  }
+
+  static let sharedPageLeft =
+    "The meeting is deleted, but its shared page could not be taken down yet. Spaces will remove "
+    + "it the next time it syncs."
+  static let sharedPageLeftDisconnected =
+    "The meeting is deleted, but its shared page is still up, because no storage is connected. "
+    + "Connect the same storage in Settings → Cloud and Spaces will remove it."
+
+  /// The link of a shared meeting's page, or `nil` when it is not shared or no server is connected.
+  public func shareLink(for meeting: Meeting) -> URL? {
+    guard let token = meeting.share?.token, let server = cloudServer else { return nil }
+    return server.appendingPathComponent("s").appendingPathComponent(token)
+  }
+
   /// Marks onboarding as finished.
   public func finishOnboarding(userName: String) {
     update { settings in
       settings.userName = userName.trimmingCharacters(in: .whitespacesAndNewlines)
       settings.onboardedAt = Date()
+    }
+  }
+
+  /// Copies while the settings name cloud storage, and only then. Waits for the first `load()`.
+  private func followCloudSetting() {
+    guard isLoaded else { return }
+    if settings.cloud == nil { cloudSchedule.stop() } else { cloudSchedule.start() }
+  }
+
+  private var finishedMeetingList: [Meeting] {
+    meetingList.filter { $0.status != .recording && $0.status != .processing }
+  }
+
+  /// Asks for a round soon after something that is copied changed. A meeting counts once it is
+  /// finished: one being recorded or processed changes often and is not copied yet.
+  private func noteCloudChange(_ change: LibraryChange) {
+    switch change {
+    case .words, .snippets, .tasks:
+      cloudSchedule.changed()
+    case .meetings:
+      let finished = finishedMeetingList
+      guard finished != finishedMeetings else { return }
+      finishedMeetings = finished
+      cloudSchedule.changed()
+    case .settings, .dictations, .agents:
+      break
     }
   }
 
@@ -367,6 +513,7 @@ public final class AppModel {
     guard epoch == settingsEpoch, settingsWrites == 0 else { return }
     let server = settings.apiBaseURL
     if settings != stored { settings = stored }
+    followCloudSetting()
     // Also reached when an agent or a hand edit changes the address in the settings file.
     if stored.apiBaseURL != server { await refreshKeyState() }
   }
@@ -453,10 +600,13 @@ extension AppModel {
       .microphone: .granted, .accessibility: .granted, .systemAudio: .granted,
     ]
   ) -> AppModel {
-    AppModel(
+    let library = SampleData.library(onboarded: onboarded)
+    let secrets = InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil)
+    return AppModel(
       Dependencies(
-        library: SampleData.library(onboarded: onboarded),
-        secrets: InMemorySecretStore(apiKey: hasAPIKey ? "sk-demo" : nil),
+        library: library,
+        secrets: secrets,
+        cloud: InMemoryCloudStore(library: library, secrets: secrets),
         capture: FakeAudioCapture(),
         transcriber: FakeTranscriber(text: "This is a demo dictation."),
         languageModel: FakeLanguageModel(text: "This is a demo dictation."),
