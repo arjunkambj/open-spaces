@@ -48,6 +48,8 @@ struct MeetingsPreset {
   var questions: MeetingQuestions?
   /// Opens the dialog that renames this speaker of the open meeting.
   var renamesSpeaker: Speaker?
+  /// Opens the dialog that shares the open meeting's notes as a web page.
+  var sharesLink = false
 }
 
 enum MeetingTab: String, CaseIterable, Hashable {
@@ -72,7 +74,7 @@ enum MeetingActions {
   /// Deletes the meeting. When it is the one being recorded, the recording stops too.
   static func delete(_ id: Meeting.ID, in model: AppModel) {
     model.run { model in
-      try await model.library.deleteMeeting(id)
+      try await model.deleteMeeting(id)
       if model.meetings.live?.meetingID == id { await model.meetings.stop() }
     }
   }
@@ -369,8 +371,7 @@ extension View {
         set: { if !$0 { meeting.wrappedValue = nil } }
       ),
       title: "Delete this meeting?",
-      message: "“\(doomed?.title ?? "This meeting")” is removed from this device with its recording, "
-        + "transcript and notes. This cannot be undone.",
+      message: MeetingsLogic.deleteWarning(doomed),
       confirm: "Delete meeting"
     ) {
       if let doomed { onDelete(doomed) }

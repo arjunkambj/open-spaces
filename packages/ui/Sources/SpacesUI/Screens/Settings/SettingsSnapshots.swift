@@ -75,6 +75,105 @@ enum SettingsSnapshots {
           keyError: APIKeyEntry.message(for: SpacesError.invalidAPIKey)
         )
       ),
+      mac(
+        "settings-cloud-connected",
+        SettingsPreview(section: .cloud),
+        model: {
+          SetupSnapshotModels.make(
+            cloud: .finished(minutesAgo: 2),
+            settings: { $0.cloud = SetupSnapshotModels.bucket(locked: true) }
+          )
+        }
+      ),
+      mac(
+        "settings-cloud-failed",
+        SettingsPreview(section: .cloud),
+        model: {
+          SetupSnapshotModels.make(
+            cloud: .fails("The storage refused this Mac's keys. Check the access key ID and the secret."),
+            settings: { $0.cloud = SetupSnapshotModels.bucket(locked: false) }
+          )
+        }
+      ),
+      // As tall as the settings card in the Mac app, where the whole form fits.
+      mac("settings-cloud-dialog", SettingsPreview(section: .cloud, dialog: .connectCloud), height: 640),
+      // In a small window the form scrolls under the error.
+      mac(
+        "settings-cloud-dialog-error",
+        SettingsPreview(
+          section: .cloud,
+          dialog: .connectCloud,
+          cloudDraft: CloudDraft(
+            endpoint: "https://4f2a.r2.cloudflarestorage.com",
+            bucket: "spaces",
+            accessKeyID: "a1b2c3d4e5",
+            secretKey: "secret-key",
+            passphrase: "correct horse",
+            confirmation: "correct horse"
+          ),
+          cloudError: "This bucket was set up with a passphrase. Type the same one as on your other Mac."
+        )
+      ),
+      // Tall, so the server part under the storage shows.
+      mac(
+        "settings-cloud-server-none",
+        SettingsPreview(section: .cloud),
+        height: 900,
+        model: {
+          SetupSnapshotModels.make(
+            cloud: .finished(minutesAgo: 2),
+            settings: { $0.cloud = SetupSnapshotModels.bucket(locked: false) }
+          )
+        }
+      ),
+      mac(
+        "settings-cloud-server",
+        SettingsPreview(section: .cloud),
+        height: 1_100,
+        model: {
+          SetupSnapshotModels.make(
+            cloud: .finished(minutesAgo: 2),
+            serverToken: SetupSnapshotModels.serverToken,
+            settings: { $0.cloud = SetupSnapshotModels.bucket(locked: true, server: true) }
+          )
+        }
+      ),
+      mac(
+        "settings-server-dialog",
+        SettingsPreview(section: .cloud, dialog: .setUpServer, serverToken: SetupSnapshotModels.serverToken),
+        height: 640,
+        model: {
+          SetupSnapshotModels.make(settings: { $0.cloud = SetupSnapshotModels.bucket(locked: false) })
+        }
+      ),
+      mac(
+        "settings-server-dialog-error",
+        SettingsPreview(
+          section: .cloud,
+          dialog: .setUpServer,
+          serverToken: SetupSnapshotModels.serverToken,
+          serverAddressDraft: "https://spaces-cloud.alex.workers.dev",
+          serverError: "The server did not accept this password. Paste the one you set as SPACES_TOKEN."
+        ),
+        height: 640,
+        model: {
+          SetupSnapshotModels.make(settings: { $0.cloud = SetupSnapshotModels.bucket(locked: false) })
+        }
+      ),
+      mac(
+        "settings-disconnect-server-dialog",
+        SettingsPreview(section: .cloud, dialog: .disconnectServer),
+        model: {
+          SetupSnapshotModels.make(settings: {
+            $0.cloud = SetupSnapshotModels.bucket(locked: false, server: true)
+          })
+        }
+      ),
+      mac(
+        "settings-disconnect-cloud-dialog",
+        SettingsPreview(section: .cloud, dialog: .disconnectCloud),
+        model: { SetupSnapshotModels.make(settings: { $0.cloud = SetupSnapshotModels.bucket(locked: true) }) }
+      ),
       mac("settings-remove-key-dialog", SettingsPreview(section: .openAI, dialog: .removeKey)),
       mac("settings-delete-history-dialog", SettingsPreview(section: .privacy, dialog: .deleteHistory)),
       mac(
@@ -153,6 +252,22 @@ enum SetupSnapshotModels {
     ]
   }
 
+  /// A Cloudflare R2 bucket, as the Cloud section shows it once connected.
+  /// - server: whether the user's own server is connected too.
+  static func bucket(locked: Bool, server: Bool = false) -> SpacesDomain.CloudSettings {
+    SpacesDomain.CloudSettings(
+      endpoint: "https://4f2a9c.r2.cloudflarestorage.com",
+      bucket: "alex-spaces",
+      accessKeyID: "a1b2c3d4e5",
+      locked: locked,
+      serverURL: server ? serverAddress : nil
+    )
+  }
+
+  static let serverAddress = "https://spaces-cloud.alex.workers.dev"
+  /// A made-up server password, the same in every picture.
+  static let serverToken = String(repeating: "7f3a9c2e", count: 8)
+
   /// - keyHost: the server the saved key is for. `nil` means the server the settings name, so
   ///   the key counts; name another host to show a key that is not used.
   static func make(
@@ -163,6 +278,8 @@ enum SetupSnapshotModels {
       .microphone: .granted, .accessibility: .granted, .systemAudio: .granted,
     ],
     agents: [AgentSession] = SampleData.agents(),
+    cloud round: SnapshotCloudStore.Round? = nil,
+    serverToken: String? = nil,
     settings change: (inout SpacesDomain.Settings) -> Void = { _ in }
   ) -> AppModel {
     var settings = SpacesDomain.Settings(
@@ -181,20 +298,28 @@ enum SetupSnapshotModels {
       // So the About section shows its button in a picture. It does nothing here.
       checkForUpdates: {}
     )
+    let library = InMemoryLibrary(
+      settings: settings,
+      words: SampleData.words(),
+      snippets: SampleData.snippets(),
+      dictations: SampleData.dictations(),
+      meetings: SampleData.meetings(),
+      agents: agents
+    )
+    let secrets = InMemorySecretStore(
+      apiKey: hasAPIKey ? "sk-demo" : nil,
+      host: keyHost ?? (try? settings.apiServer())?.host ?? APIServer.openAIHost
+    )
+    if let serverToken, let server = (try? settings.cloud?.server()) ?? nil, let host = server.host {
+      // Saved before the screen asks for it: the model loads first.
+      Task { await secrets.setAPIKey(serverToken, host: host) }
+    }
     return AppModel(
       AppModel.Dependencies(
-        library: InMemoryLibrary(
-          settings: settings,
-          words: SampleData.words(),
-          snippets: SampleData.snippets(),
-          dictations: SampleData.dictations(),
-          meetings: SampleData.meetings(),
-          agents: agents
-        ),
-        secrets: InMemorySecretStore(
-          apiKey: hasAPIKey ? "sk-demo" : nil,
-          host: keyHost ?? (try? settings.apiServer())?.host ?? APIServer.openAIHost
-        ),
+        library: library,
+        secrets: secrets,
+        cloud: round.map { SnapshotCloudStore(round: $0, library: library, secrets: secrets) }
+          ?? InMemoryCloudStore(library: library, secrets: secrets),
         capture: FakeAudioCapture(devices: devices),
         transcriber: FakeTranscriber(text: "This is a demo dictation."),
         languageModel: FakeLanguageModel(text: "This is a demo dictation."),
@@ -213,5 +338,55 @@ enum SetupSnapshotModels {
         }
       )
     )
+  }
+}
+
+/// Cloud storage for snapshots: every round ends the same way, so the Cloud section shows one state.
+actor SnapshotCloudStore: CloudStore {
+  enum Round: Sendable {
+    /// Each round went well and ended this long ago.
+    case finished(minutesAgo: Double)
+    /// Each round fails with this message.
+    case fails(String)
+  }
+
+  private let round: Round
+  /// Does everything but the rounds.
+  private let rest: InMemoryCloudStore
+
+  init(round: Round, library: any Library, secrets: any SecretStore) {
+    self.round = round
+    rest = InMemoryCloudStore(library: library, secrets: secrets)
+  }
+
+  func connect(_ cloud: SpacesDomain.CloudSettings, secretKey: String, passphrase: String?) async throws {
+    try await rest.connect(cloud, secretKey: secretKey, passphrase: passphrase)
+  }
+
+  func disconnect() async throws {
+    try await rest.disconnect()
+  }
+
+  func connectServer(_ address: String, token: String) async throws {
+    try await rest.connectServer(address, token: token)
+  }
+
+  func disconnectServer() async throws {
+    try await rest.disconnectServer()
+  }
+
+  func share(_ meeting: Meeting.ID) async throws -> URL {
+    try await rest.share(meeting)
+  }
+
+  func stopSharing(_ meeting: Meeting.ID) async throws {
+    try await rest.stopSharing(meeting)
+  }
+
+  func sync() async throws -> CloudSyncReport {
+    switch round {
+    case .finished(let minutes): return CloudSyncReport(finishedAt: Date().addingTimeInterval(-minutes * 60))
+    case .fails(let message): throw SpacesError.cloud(message)
+    }
   }
 }

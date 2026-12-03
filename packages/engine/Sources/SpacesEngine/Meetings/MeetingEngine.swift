@@ -589,11 +589,10 @@ public final class MeetingEngine {
 
   private static let transcriptFailed = "This meeting could not be transcribed."
   private static let partFailed = "Part of this meeting could not be transcribed."
-  private nonisolated static let notesFailed = "The notes could not be written."
+  private nonisolated static let notesFailed = Meeting.notesFailurePrefix
   private nonisolated static let notSaved = "This meeting could not be saved."
   /// What a meeting says when part of its audio is gone for good.
-  nonisolated static let partLost =
-    "The app closed while this meeting was being recorded. The last part could not be saved."
+  nonisolated static let partLost = Meeting.partLostFailure
 
   /// Whether `retry` could improve this meeting. False when it has no problem,
   /// and when what it lost is gone for good: screens should then show the
