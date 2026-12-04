@@ -14,7 +14,7 @@ import { type Picture, pictureFormats, pictureUrl, pictures, widthsOf } from "./
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const mark = resolve(root, "src/images/mark.png");
-const source = (picture: Picture, scheme: string) => resolve(root, `src/images/${picture.name}-${scheme}.png`);
+const source = (picture: Picture) => resolve(root, `src/images/${picture.name}.png`);
 
 const paper = "#ffffff"; // the page
 const ink = "#1c1b18"; // the page's ink
@@ -51,7 +51,7 @@ async function socialImage(): Promise<Buffer> {
   const corners = Buffer.from(
     `<svg width="${shot.width}" height="${shot.height}"><rect width="${shot.width}" height="${shot.height + 40}" rx="20"/></svg>`,
   );
-  const window = await sharp(source(pictures.home, "light"))
+  const window = await sharp(source(pictures.home))
     .resize({ width: shot.width })
     .extract({ left: 0, top: 0, width: shot.width, height: shot.height })
     .composite([{ input: corners, blend: "dest-in" }])
@@ -87,16 +87,14 @@ function makers(): Map<string, () => Promise<Buffer>> {
     ["og.png", socialImage],
   ]);
   for (const picture of Object.values(pictures)) {
-    for (const scheme of ["light", "dark"] as const) {
-      for (const width of widthsOf(picture)) {
-        for (const format of pictureFormats) {
-          files.set(pictureUrl(picture, scheme, width, format).slice(1), async () => {
-            const resized = sharp(await readFile(source(picture, scheme))).resize({ width });
-            return format === "avif"
-              ? resized.avif({ quality: 62, effort: 4 }).toBuffer()
-              : resized.webp({ quality: 82 }).toBuffer();
-          });
-        }
+    for (const width of widthsOf(picture)) {
+      for (const format of pictureFormats) {
+        files.set(pictureUrl(picture, width, format).slice(1), async () => {
+          const resized = sharp(await readFile(source(picture))).resize({ width });
+          return format === "avif"
+            ? resized.avif({ quality: 62, effort: 4 }).toBuffer()
+            : resized.webp({ quality: 82 }).toBuffer();
+        });
       }
     }
   }

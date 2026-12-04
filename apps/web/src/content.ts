@@ -122,18 +122,17 @@ export const shortcuts: {
     { keys: ["Control", "Command", "V"], name: "Paste it again", text: "Types your last dictation once more." },
     { keys: ["Control", "Option", "M"], name: "Record a meeting", text: "Start or stop a recording from anywhere." },
   ],
-  extras:
-    "Teach it the names it gets wrong. Say a short phrase to get a longer snippet. Pick a writing style for each kind of app: formal in email, casual in chat.",
+  extras: "Teach it names it gets wrong, save snippets, and pick a style for each app.",
 };
 
 export const meetings = {
   label: "Meetings",
   title: "Meetings, written up for you.",
   text: [
-    "It records your microphone and what your Mac plays, so both sides of a call are there. Your lines are marked Me. With OpenAI, each other voice gets its own label, which you can rename.",
-    "When you stop, you get a summary, key points, decisions and action items. Ask a question later and the answer comes from that meeting.",
+    "It records your mic and your Mac's sound, so both sides of a call are there.",
+    "When you stop, you get a summary, decisions and action items. Ask it questions later.",
   ],
-  crash: "If the app closes in the middle, the audio is kept and the meeting is finished the next time you open it.",
+  crash: "If the app quits mid-meeting, nothing is lost.",
   pictureAlt:
     "A meeting in Spaces: a summary, key points, decisions and action items, with a box to ask questions.",
 } as const;
@@ -141,7 +140,7 @@ export const meetings = {
 export const agents = {
   label: "Agents",
   title: "Hand your notes to your AI agent.",
-  lead: "Spaces comes with a small tool called spaces. With it, an agent such as Claude Code, Cursor or Codex can read your meetings and notes and add to them. It speaks MCP, a common way for AI tools to use other programs.",
+  lead: "Claude Code, Cursor or Codex can read your meetings and notes, and add to them.",
   setupLabel: "Set it up once. This is the line for Claude Code:",
   // Copied from docs/agents.md. Keep the two the same.
   command: 'claude mcp add --scope user open-spaces -- "/Applications/Spaces.app/Contents/MacOS/spaces" mcp',
@@ -153,9 +152,8 @@ export const agents = {
     { ask: "What did we decide about pricing in the Northwind call?", tool: "meetings_search" },
     { ask: "Start recording a meeting called Design review.", tool: "recording_start" },
   ],
-  limits:
-    "The tool works only with the files in your Spaces folder. It makes no network calls, cannot read your API key, and cannot type into another app.",
-  caution: "What an agent reads goes to that agent's own AI provider. Connect only tools you trust with your meetings.",
+  limits: "It only touches your Spaces folder. It cannot read your API key.",
+  caution: "What an agent reads goes to its own AI company. Connect only tools you trust.",
   guideLink: "Read the agent guide",
 } as const;
 
@@ -167,46 +165,39 @@ export const copy = {
 export const privacy = {
   label: "Privacy",
   title: "Where your words go",
-  lead: "No account, no server of ours, no tracking. Here is everything that leaves your Mac, and where it goes.",
+  lead: "No account, no server of ours, no tracking. This is all that leaves your Mac.",
   columns: [
     {
       title: "Stays on your Mac",
+      items: ["Your history, meetings and settings, as plain files.", "Your API keys, in a private file."],
+    },
+    {
+      title: "Your own storage",
       items: [
-        "History, meetings, dictionary and settings, as plain files in one folder. Read them, back them up or delete them.",
-        "Your API keys, in a private file only your account can open.",
+        "Only if you turn on sync: your dictionary, snippets, tasks and meetings. Never your audio or keys.",
       ],
     },
     {
-      title: "Goes to your own storage, if you turn it on",
+      title: "The AI you chose",
       items: [
-        "A copy of your dictionary, snippets, tasks and finished meetings, in an S3-compatible bucket that you own. Never your audio, keys, settings or dictation history. You can lock it with a passphrase. If you deploy your own server on Cloudflare, a meeting you share is saved there as a page of notes, never the transcript or audio.",
+        "Your audio, the text you select, and a meeting's transcript when you ask for notes.",
+        "Your name, dictionary and the app you type in, for spelling and style.",
       ],
     },
     {
-      title: "Goes to the AI company you chose",
-      items: [
-        "Your audio, and the text made from it. That is OpenAI or a server of your own, unless you pick a Grok, Gemini or Claude model: then that work goes to xAI, Google or Anthropic.",
-        "Your name, your dictionary words and the name of the app you are typing into, to get spelling and style right.",
-        "In command mode, the text you selected. For meeting notes and questions, that meeting's title, transcript and notes, including the notes you typed.",
-      ],
-    },
-    {
-      title: "Goes to GitHub",
-      items: [
-        "About once a day, a check for a newer version. It carries the app's name and version, and none of your data.",
-      ],
+      title: "GitHub",
+      items: ["A daily check for updates. None of your data."],
     },
   ],
-  note: "Each key is sent only to the server it was saved for. What you send to OpenAI, xAI, Google or Anthropic is covered by their own data rules, and you pay them for what you use.",
-  thisPage: "This page has no analytics and no cookies. Everything on it, its scripts included, comes from this site.",
+  note: "OpenAI by default, or xAI, Google or Anthropic if you pick their model. Each key goes only to the server it was saved for.",
+  thisPage: "This page has no analytics and no cookies.",
 } as const;
 
 export const closing = {
   title: "Try it on your next email.",
   codeButton: "See the code",
   lead: "You need a Mac and your own OpenAI API key.",
-  openSource:
-    "Spaces is open source under the MIT licence. It is an early version, so some things will be rough. Bug reports, ideas and fixes are welcome.",
+  openSource: "Open source under the MIT licence. Early days, so ideas and fixes are welcome.",
 } as const;
 
 export const footer = {

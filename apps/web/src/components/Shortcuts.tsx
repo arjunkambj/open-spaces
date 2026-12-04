@@ -13,7 +13,7 @@ export function Shortcuts() {
           <div
             key={shortcut.name}
             className={`flex min-h-56 flex-col justify-between gap-10 rounded-[1.75rem] p-7 ${
-              index === 0 ? "bg-ink text-white sm:col-span-2 lg:col-span-3 dark:bg-[#2c2a26]" : "bg-soft"
+              index === 0 ? "bg-ink text-white sm:col-span-2 lg:col-span-3" : "bg-soft"
             } ${index === 1 ? "lg:col-span-3" : index > 1 ? "lg:col-span-2" : ""}`}
           >
             <dt className="order-2">

@@ -1,9 +1,9 @@
 // The pictures of the app on the page. artwork.ts makes each one at build time in the widths
-// below, as AVIF and WebP, from src/images/<name>-light.png and <name>-dark.png.
+// below, as AVIF and WebP, from src/images/<name>.png.
 
 export interface Picture {
   name: string;
-  /** The size of the source PNGs. The light and the dark one must match. */
+  /** The size of the source PNG. */
   width: number;
   height: number;
 }
@@ -15,7 +15,6 @@ export const pictures = {
 
 export const pictureFormats = ["avif", "webp"] as const;
 export type PictureFormat = (typeof pictureFormats)[number];
-export type Scheme = "light" | "dark";
 
 const allWidths = [640, 960, 1280, 1760, 2360];
 
@@ -25,6 +24,6 @@ export function widthsOf(picture: Picture): number[] {
 }
 
 /** Where one made file of a picture is served. */
-export function pictureUrl(picture: Picture, scheme: Scheme, width: number, format: PictureFormat): string {
-  return `/pictures/${picture.name}-${scheme}-${width}.${format}`;
+export function pictureUrl(picture: Picture, width: number, format: PictureFormat): string {
+  return `/pictures/${picture.name}-${width}.${format}`;
 }

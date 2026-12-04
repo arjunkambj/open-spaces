@@ -6,8 +6,8 @@
   border or a drop shadow. Big serif headings sit on the left. The logo symbol is
   src/images/mark.png. Two voices: what you say is set in monospace, and what Spaces writes is set
   in a book serif (Newsreader, served from this site; its licence is
-  public/fonts/newsreader-OFL.txt). Everything else is the system font. Dark mode follows the
-  system. The page has no inline styles: the Content-Security-Policy allows none.
+  public/fonts/newsreader-OFL.txt). Everything else is the system font. The page is always light.
+  The page has no inline styles: the Content-Security-Policy allows none.
 */
 
 @font-face {
@@ -21,7 +21,7 @@
     U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* The colours that change with light and dark mode. "-hot" is the bright version of a fill. */
+/* The page's colours. "-hot" is the bright version of a fill. */
 :root {
   --paper: #ffffff;
   --soft: #f6f4f0;
@@ -37,22 +37,6 @@
   --key: #ffffff;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #121210;
-    --soft: #1e1d1a;
-    --text: #f3f0e9;
-    --muted: #a39e93;
-    --deep: #1e1d1a;
-    --button: #c2f03c;
-    --button-text: #1c1b18;
-    --lime: #28330e;
-    --violet: #241f3d;
-    --sky: #162537;
-    --mint: #15281e;
-    --key: #2c2a26;
-  }
-}
 
 @theme {
   --color-ink: #1c1b18;
@@ -81,7 +65,7 @@
 
 @layer base {
   html {
-    color-scheme: light dark;
+    color-scheme: light;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     font-size: 100%;
@@ -136,7 +120,7 @@
     @apply text-text font-medium underline decoration-current/35 underline-offset-4 hover:decoration-current;
   }
 
-  /* The main button: black with white words (lime in dark mode). */
+  /* The main button: black with white words. */
   .button {
     @apply inline-flex items-center justify-center gap-2 rounded-full bg-(--button) font-semibold text-(--button-text) transition-[opacity,scale] duration-150 select-none hover:opacity-85 active:scale-[0.97];
   }
@@ -153,7 +137,7 @@
 
   /* A picture of the app window: rounded, nothing around it. */
   .window {
-    @apply overflow-hidden rounded-2xl bg-white dark:bg-neutral-900;
+    @apply overflow-hidden rounded-2xl bg-white;
   }
 
   /* Colour fills that take turns: chips, cards and quotes. */
@@ -188,15 +172,12 @@
     background-size: 18px 18px;
   }
 
-  /*
-    The pill while it listens: a capsule with moving bars. Black in light mode and near-white
-    in dark mode, as in the app. Each bar has its own height and its own beat.
-  */
+  /* The pill while it listens: a black capsule with moving bars. Each bar has its own height and beat. */
   .pill {
-    @apply bg-ink inline-flex h-8 shrink-0 items-center gap-[3px] rounded-full px-4 dark:bg-[#f3f0e9];
+    @apply bg-ink inline-flex h-8 shrink-0 items-center gap-[3px] rounded-full px-4;
   }
   .pill > span {
-    @apply dark:bg-ink block w-[3px] rounded-full bg-white;
+    @apply block w-[3px] rounded-full bg-white;
   }
   .pill > span:nth-child(4n + 1) {
     @apply h-2 [animation-delay:-0.9s];
