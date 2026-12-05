@@ -46,8 +46,8 @@ The line for connecting an AI agent, and the tool names in the Agents section, a
 
 | Picture | File | Where it comes from |
 | --- | --- | --- |
-| The app window at the top | `src/images/home-light.png`, `home-dark.png` | The Mac app's own snapshot tool, screen `mac-hub-home` |
-| The meeting | `src/images/meeting-light.png`, `meeting-dark.png` | The shared snapshot tool, screen `meeting-notes` |
+| The app window at the top | `src/images/home.png` | The Mac app's own snapshot tool, screen `mac-hub-home` |
+| The meeting | `src/images/meeting.png` | The shared snapshot tool, screen `meeting-notes` |
 | The logo symbol, the browser-tab icons | `src/images/mark.png` | The site's logo: coloured stacked pills, first drawn with an image generator, then recoloured. Nothing to copy: the next build picks up a new one |
 | The picture shown when the link is shared | made by `artwork.ts` | The logo, the window picture and two lines of text |
 | The small pill with moving bars | `src/components/Pill.tsx` | Drawn with CSS |
@@ -59,9 +59,9 @@ To make fresh pictures of the app, with no window opened (see "Commands" in [AGE
 cd packages/ui && ../../scripts/swiftw run spaces-snapshots <folder>                # shared screens
 ```
 
-Copy the light and the dark picture over the files above. Both must have the same size. All pictures show made-up sample data; keep it that way.
+The site is light only, so copy the light picture over the file above. All pictures show made-up sample data; keep it that way.
 
-[`artwork.ts`](artwork.ts) is a small Vite plugin, using `sharp`, that makes each app picture in several widths as AVIF and WebP (the list is in [`src/pictures.ts`](src/pictures.ts)); the browser takes the one that fits, light or dark. It also makes `favicon.ico`, `icon.png`, `apple-touch-icon.png`, the logo in the header (`brand.png`) and the footer (`mark.png`), and the share picture (`og.png`). In `pnpm web` it makes each file the first time it is asked for; in `pnpm web:build` it adds them all to `dist/client`.
+[`artwork.ts`](artwork.ts) is a small Vite plugin, using `sharp`, that makes each app picture in several widths as AVIF and WebP (the list is in [`src/pictures.ts`](src/pictures.ts)); the browser takes the one that fits. It also makes `favicon.ico`, `icon.png`, `apple-touch-icon.png`, the logo in the header (`brand.png`) and the footer (`mark.png`), and the share picture (`og.png`). In `pnpm web` it makes each file the first time it is asked for; in `pnpm web:build` it adds them all to `dist/client`.
 
 ## The typeface
 

@@ -1,8 +1,8 @@
-import { type Picture, pictureFormats, pictureUrl, type Scheme, widthsOf } from "../pictures";
+import { type Picture, pictureFormats, pictureUrl, widthsOf } from "../pictures";
 
 /**
- * A picture of the app that follows light and dark mode, in the sizes and formats a browser
- * can choose from. The width and height are set, so the page does not jump while it loads.
+ * A picture of the app, in the sizes and formats a browser can choose from. The width and
+ * height are set, so the page does not jump while it loads.
  */
 export function AppPicture({
   picture,
@@ -18,28 +18,16 @@ export function AppPicture({
   first?: boolean;
 }) {
   const widths = widthsOf(picture);
-  const srcSet = (scheme: Scheme, format: (typeof pictureFormats)[number]) =>
-    widths.map((width) => `${pictureUrl(picture, scheme, width, format)} ${width}w`).join(", ");
-  const schemes: { scheme: Scheme; media?: string }[] = [
-    { scheme: "dark", media: "(prefers-color-scheme: dark)" },
-    { scheme: "light" },
-  ];
+  const srcSet = (format: (typeof pictureFormats)[number]) =>
+    widths.map((width) => `${pictureUrl(picture, width, format)} ${width}w`).join(", ");
 
   return (
     <picture>
-      {schemes.flatMap(({ scheme, media }) =>
-        pictureFormats.map((format) => (
-          <source
-            key={`${scheme}-${format}`}
-            media={media}
-            type={`image/${format}`}
-            srcSet={srcSet(scheme, format)}
-            sizes={sizes}
-          />
-        )),
-      )}
+      {pictureFormats.map((format) => (
+        <source key={format} type={`image/${format}`} srcSet={srcSet(format)} sizes={sizes} />
+      ))}
       <img
-        src={pictureUrl(picture, "light", Math.min(1280, picture.width), "webp")}
+        src={pictureUrl(picture, Math.min(1280, picture.width), "webp")}
         width={picture.width}
         height={picture.height}
         alt={alt}
